@@ -1,0 +1,6 @@
+{
+  "name": "箭道 ArrowTrajectory — 弓箭弹道与瞄点估算工具",
+  "description": "面向射箭爱好者的实时弓箭空气动力学轨迹模拟、风偏补偿与靶面瞄点估算工具，支持反曲弓、复合弓与传统弓参数配置及全距刻度表导出。",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
