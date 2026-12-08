@@ -1,11 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { Play, Pause, RotateCcw } from 'lucide-react';
-import { BallisticParams, BallisticSolution, TrajectoryPoint } from '../lib/ballistics';
+import {
+  GapBallisticParams,
+  GapBallisticSolution,
+  TrajectoryPoint,
+} from '../lib/ballistics';
 
 interface TrajectoryStageProps {
-  params: BallisticParams;
-  solution: BallisticSolution;
-  simProgress: number; // 0..1
+  params: GapBallisticParams;
+  solution: GapBallisticSolution;
+  simProgress: number;
   isPlaying: boolean;
   playbackSpeed: 1 | 0.25;
   onTogglePlay: () => void;
@@ -15,7 +19,7 @@ interface TrajectoryStageProps {
 
 function interpolatePointAtDist(points: TrajectoryPoint[], targetDist: number): TrajectoryPoint {
   if (points.length === 0) {
-    return { t: 0, x: 0, y: 0, z: 0, losDist: 0, losHeight: 0, speed: 0, dropFromBore: 0 };
+    return { t: 0, x: 0, y: 0, losDist: 0, losHeight: 0, speed: 0, dropFromBore: 0 };
   }
   if (targetDist <= points[0].losDist) return points[0];
   const last = points[points.length - 1];
@@ -31,7 +35,6 @@ function interpolatePointAtDist(points: TrajectoryPoint[], targetDist: number): 
         t: p0.t + f * (p1.t - p0.t),
         x: p0.x + f * (p1.x - p0.x),
         y: p0.y + f * (p1.y - p0.y),
-        z: p0.z + f * (p1.z - p0.z),
         losDist: targetDist,
         losHeight: p0.losHeight + f * (p1.losHeight - p0.losHeight),
         speed: p0.speed + f * (p1.speed - p0.speed),
@@ -44,7 +47,7 @@ function interpolatePointAtDist(points: TrajectoryPoint[], targetDist: number): 
 
 function interpolatePointAtTime(points: TrajectoryPoint[], targetTime: number): TrajectoryPoint {
   if (points.length === 0) {
-    return { t: 0, x: 0, y: 0, z: 0, losDist: 0, losHeight: 0, speed: 0, dropFromBore: 0 };
+    return { t: 0, x: 0, y: 0, losDist: 0, losHeight: 0, speed: 0, dropFromBore: 0 };
   }
   if (targetTime <= 0) return points[0];
   const last = points[points.length - 1];
@@ -60,7 +63,6 @@ function interpolatePointAtTime(points: TrajectoryPoint[], targetTime: number): 
         t: targetTime,
         x: p0.x + f * (p1.x - p0.x),
         y: p0.y + f * (p1.y - p0.y),
-        z: p0.z + f * (p1.z - p0.z),
         losDist: p0.losDist + f * (p1.losDist - p0.losDist),
         losHeight: p0.losHeight + f * (p1.losHeight - p0.losHeight),
         speed: p0.speed + f * (p1.speed - p0.speed),
@@ -82,80 +84,53 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
   onChangePlaybackSpeed,
 }) => {
   const [hoverDist, setHoverDist] = useState<number | null>(null);
-  const [showCompensated, setShowCompensated] = useState(true);
+  const [showBullseyeAimArc, setShowBullseyeAimArc] = useState(true);
 
   const svgWidth = 760;
   const sideTop = 26;
-  const sideHeight = 230;
-  const gapBetween = 34;
-  const topViewTop = sideTop + sideHeight + gapBetween;
-  const topViewHeight = 148;
-  const svgHeight = topViewTop + topViewHeight + 34;
+  const sideHeight = 250;
+  const svgHeight = sideTop + sideHeight + 34;
 
-  const padLeft = 56;
-  const padRight = 28;
+  const padLeft = 58;
+  const padRight = 34;
   const plotWidth = svgWidth - padLeft - padRight;
-  const maxD = Math.max(10, params.targetDistanceM);
+  const maxD = Math.max(8, params.targetDistanceM);
 
   const toX = (distM: number) => padLeft + (distM / maxD) * plotWidth;
 
-  // Dynamic vertical domain for side elevation (relative to line-of-sight)
+  // Dynamic vertical domain including bullseye, arrow arc, and eye-to-tip sight line
   const { yMinM, yMaxM } = useMemo(() => {
+    const aimYM = solution.aimYCm / 100;
     const allHeights = [
       0,
-      -params.sightOffsetCm / 100,
-      ...solution.calmTrajectory.map((p) => p.losHeight),
-      ...solution.windTrajectory.map((p) => p.losHeight),
-      ...(showCompensated ? solution.compensatedTrajectory.map((p) => p.losHeight) : []),
+      -params.eyeToNockCm / 100,
+      aimYM,
+      ...solution.hitBullseyeTrajectory.map((p) => p.losHeight),
+      ...(showBullseyeAimArc ? solution.pointOnSightTrajectory.map((p) => p.losHeight) : []),
     ];
     const rawMin = Math.min(...allHeights);
     const rawMax = Math.max(...allHeights);
-    const span = Math.max(0.6, rawMax - rawMin);
+    const span = Math.max(0.8, rawMax - rawMin);
     return {
-      yMinM: rawMin - span * 0.18,
-      yMaxM: rawMax + span * 0.22,
+      yMinM: rawMin - span * 0.16,
+      yMaxM: rawMax + span * 0.2,
     };
-  }, [solution, params.sightOffsetCm, showCompensated]);
+  }, [solution, params.eyeToNockCm, showBullseyeAimArc]);
 
   const toSideY = (heightM: number) => {
-    const ratio = (heightM - yMinM) / (yMaxM - yMinM);
+    const ratio = (heightM - yMinM) / Math.max(0.1, yMaxM - yMinM);
     return sideTop + sideHeight * (1 - ratio);
-  };
-
-  // Dynamic symmetric lateral domain for top-down drift (in cm)
-  const zHalfSpanCm = useMemo(() => {
-    const maxAbsZ = Math.max(
-      25,
-      ...solution.windTrajectory.map((p) => Math.abs(p.z * 100)),
-      ...solution.compensatedTrajectory.map((p) => Math.abs(p.z * 100))
-    );
-    // Clean round scale: 30, 50, 80, 120, 200, ...
-    const padded = maxAbsZ * 1.25;
-    if (padded <= 30) return 30;
-    if (padded <= 60) return 60;
-    if (padded <= 100) return 100;
-    if (padded <= 150) return 150;
-    return Math.ceil(padded / 50) * 50;
-  }, [solution]);
-
-  // Top-down view: looking from above, LEFT of range is top (-z), RIGHT of range is bottom (+z)
-  const toTopY = (zCm: number) => {
-    const center = topViewTop + topViewHeight / 2;
-    return center + (zCm / zHalfSpanCm) * (topViewHeight * 0.44);
   };
 
   const buildSidePath = (pts: TrajectoryPoint[]) =>
     pts
-      .map((p, i) => `${i === 0 ? 'M' : 'L'}${toX(p.losDist).toFixed(1)},${toSideY(p.losHeight).toFixed(1)}`)
+      .map(
+        (p, i) =>
+          `${i === 0 ? 'M' : 'L'}${toX(p.losDist).toFixed(1)},${toSideY(p.losHeight).toFixed(1)}`
+      )
       .join(' ');
 
-  const buildTopPath = (pts: TrajectoryPoint[]) =>
-    pts
-      .map((p, i) => `${i === 0 ? 'M' : 'L'}${toX(p.losDist).toFixed(1)},${toTopY(p.z * 100).toFixed(1)}`)
-      .join(' ');
-
-  // Distance tick marks
-  const distStep = maxD <= 30 ? 5 : maxD <= 60 ? 10 : 15;
+  const distStep = maxD <= 25 ? 5 : maxD <= 50 ? 10 : 15;
   const distTicks: number[] = [];
   for (let d = 0; d <= maxD; d += distStep) {
     distTicks.push(d);
@@ -164,23 +139,18 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
     distTicks.push(maxD);
   }
 
-  // Apex point on actual wind trajectory
   const apexPt = useMemo(() => {
-    let best = solution.windTrajectory[0];
-    for (const pt of solution.windTrajectory) {
+    let best = solution.hitBullseyeTrajectory[0];
+    for (const pt of solution.hitBullseyeTrajectory) {
       if (pt.losHeight > best.losHeight) best = pt;
     }
     return best;
-  }, [solution.windTrajectory]);
+  }, [solution.hitBullseyeTrajectory]);
 
-  // Live animated arrow position
   const activeTime = simProgress * solution.flightTimeS;
-  const animWindPt = interpolatePointAtTime(solution.windTrajectory, activeTime);
-  const animCompPt = interpolatePointAtTime(solution.compensatedTrajectory, activeTime);
-
-  // Hovered probe point
-  const probeWind = hoverDist !== null ? interpolatePointAtDist(solution.windTrajectory, hoverDist) : null;
-  const probeCalm = hoverDist !== null ? interpolatePointAtDist(solution.calmTrajectory, hoverDist) : null;
+  const animPt = interpolatePointAtTime(solution.hitBullseyeTrajectory, activeTime);
+  const probePt =
+    hoverDist !== null ? interpolatePointAtDist(solution.hitBullseyeTrajectory, hoverDist) : null;
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -194,13 +164,7 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
     setHoverDist(Math.max(0, Math.min(maxD, dist)));
   };
 
-  // Wind streamlines vector for top-down view
-  const windRad = (params.windAngleDeg * Math.PI) / 180;
-  // In top-down SVG: +x is downrange (right), +y is range-right (down)
-  // Wind velocity: wx = -W*cos(phi), wz = -W*sin(phi)
-  const wUnitX = -Math.cos(windRad);
-  const wUnitY = -Math.sin(windRad);
-  const hasWind = params.windSpeedMs > 0.1;
+  const aimYM = solution.aimYCm / 100;
 
   return (
     <section
@@ -211,10 +175,10 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200">
         <div className="flex items-center gap-3 min-w-0">
           <h2 className="text-sm font-semibold text-slate-900 whitespace-nowrap">
-            箭道弹道剖面与风偏轨迹
+            侧视箭道与眼-箭头瞄准视线几何剖面
           </h2>
           <span className="hidden sm:inline text-xs text-slate-500 truncate">
-            悬停轨迹可逐米探针测速与查偏 · 仰俯角 {params.slopeDeg > 0 ? `+${params.slopeDeg}°` : `${params.slopeDeg}°`}
+            直观对比“箭道抛物线”与“眼睛穿过箭头的视线交点”
           </span>
         </div>
 
@@ -222,11 +186,11 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
           <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none mr-1">
             <input
               type="checkbox"
-              checked={showCompensated}
-              onChange={(e) => setShowCompensated(e.target.checked)}
-              className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+              checked={showBullseyeAimArc}
+              onChange={(e) => setShowBullseyeAimArc(e.target.checked)}
+              className="rounded border-slate-300 text-amber-700 focus:ring-amber-600"
             />
-            <span className="whitespace-nowrap">显示修正箭道</span>
+            <span className="whitespace-nowrap">对比直瞄靶心箭道</span>
           </label>
 
           <div className="inline-flex rounded border border-slate-200 p-0.5 bg-slate-50 text-[11px]">
@@ -271,44 +235,43 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
         </div>
       </div>
 
-      {/* Legend + Live Probe Readout Ribbon */}
+      {/* Legend + Live Probe Readout */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2 bg-slate-50/70 border-b border-slate-200 text-xs">
         <div className="flex flex-wrap items-center gap-4 text-slate-600">
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="w-4 h-0.5 bg-slate-400 border-t border-dashed border-slate-500 inline-block" />
-            无风基准
+            <span className="w-4 h-0.5 bg-blue-700 inline-block" />
+            命中靶心箭道
           </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="w-4 h-0.5 bg-red-600 inline-block" />
-            直瞄靶心实测轨
+            <span className="w-4 h-0.5 border-t-2 border-dashed border-emerald-700 inline-block" />
+            眼→箭头视线（指向差距瞄点）
           </span>
-          {showCompensated && (
+          {showBullseyeAimArc && (
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span className="w-4 h-0.5 bg-emerald-700 inline-block" />
-              修正瞄点命中轨
+              <span className="w-4 h-0.5 border-t border-dashed border-amber-600 inline-block" />
+              若箭头直瞄靶心的箭道
             </span>
           )}
         </div>
 
         <div className="font-mono tabular-nums text-[11px] text-slate-700">
-          {probeWind && probeCalm ? (
+          {probePt ? (
             <span>
-              探针 {probeWind.losDist.toFixed(1)}m · t={probeWind.t.toFixed(2)}s · 高低{' '}
-              {probeWind.losHeight >= 0 ? '+' : ''}
-              {(probeWind.losHeight * 100).toFixed(1)}cm · 风偏{' '}
-              {probeWind.z >= 0 ? '右' : '左'}
-              {Math.abs(probeWind.z * 100).toFixed(1)}cm · 箭速 {probeWind.speed.toFixed(1)}m/s
+              探针 {probePt.losDist.toFixed(1)}m · t={probePt.t.toFixed(2)}s · 相对靶心线{' '}
+              {probePt.losHeight >= 0 ? '+' : ''}
+              {(probePt.losHeight * 100).toFixed(1)}cm · 瞬时箭速 {probePt.speed.toFixed(1)}m/s · 下坠{' '}
+              {(probePt.dropFromBore * 100).toFixed(0)}cm
             </span>
           ) : (
             <span className="text-slate-500">
               飞行 t={activeTime.toFixed(2)}s / {solution.flightTimeS.toFixed(2)}s · 离弦仰角{' '}
-              {solution.launchPitchDeg.toFixed(2)}°
+              {solution.launchPitchDeg.toFixed(2)}° · 视线俯角 {solution.tipSightAngleDeg.toFixed(2)}°
             </span>
           )}
         </div>
       </div>
 
-      {/* Dual Synchronized SVG Viewport */}
+      {/* Side Elevation SVG */}
       <div className="px-3 py-3">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -316,26 +279,8 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
           onPointerMove={handlePointerMove}
           onPointerLeave={() => setHoverDist(null)}
         >
-          <defs>
-            <marker
-              id="streamline-arrow"
-              markerWidth="6"
-              markerHeight="6"
-              refX="5"
-              refY="3"
-              orient="auto"
-            >
-              <path d="M0,0.8 L5.5,3 L0,5.2 Z" fill="#93C5FD" />
-            </marker>
-          </defs>
-
-          {/* ================= TOP PANEL: SIDE ELEVATION ================= */}
-          <text
-            x={padLeft}
-            y={15}
-            className="fill-slate-700 text-[11px] font-semibold"
-          >
-            侧视高低剖面（相对瞄准线高度）
+          <text x={padLeft} y={15} className="fill-slate-700 text-[11px] font-semibold">
+            侧视剖面（纵轴为相对眼-靶心连线的垂直高度）
           </text>
           <text
             x={svgWidth - padRight}
@@ -343,7 +288,7 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
             textAnchor="end"
             className="fill-slate-400 text-[10px] font-mono"
           >
-            最高点 +{solution.maxApexAboveLosM.toFixed(2)} m · 重力总下坠 {solution.totalGravityDropCm.toFixed(0)} cm
+            最高点 +{solution.maxApexAboveLosM.toFixed(2)}m · 重力下坠 {solution.totalGravityDropCm.toFixed(0)}cm
           </text>
 
           <rect
@@ -356,7 +301,7 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
             strokeWidth="1"
           />
 
-          {/* Vertical distance grid lines spanning BOTH panels */}
+          {/* Vertical distance grid lines */}
           {distTicks.map((d) => {
             const gx = toX(d);
             return (
@@ -370,18 +315,9 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
                   strokeWidth="1"
                   strokeDasharray={d === 0 || d === maxD ? undefined : '2 3'}
                 />
-                <line
-                  x1={gx}
-                  y1={topViewTop}
-                  x2={gx}
-                  y2={topViewTop + topViewHeight}
-                  stroke="#E2E8F0"
-                  strokeWidth="1"
-                  strokeDasharray={d === 0 || d === maxD ? undefined : '2 3'}
-                />
                 <text
                   x={gx}
-                  y={topViewTop + topViewHeight + 17}
+                  y={sideTop + sideHeight + 17}
                   textAnchor="middle"
                   className="fill-slate-500 text-[10px] font-mono"
                 >
@@ -391,7 +327,7 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
             );
           })}
 
-          {/* Horizontal Line of Sight (losHeight = 0) */}
+          {/* Horizontal Eye-to-Bullseye Line of Sight (y = 0) */}
           <line
             x1={padLeft}
             y1={toSideY(0)}
@@ -405,9 +341,9 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
             x={padLeft - 6}
             y={toSideY(0) + 3}
             textAnchor="end"
-            className="fill-slate-600 text-[10px] font-mono font-medium"
+            className="fill-slate-700 text-[10px] font-mono font-medium"
           >
-            0.0m
+            0.0m 靶心
           </text>
           <text
             x={padLeft - 6}
@@ -426,6 +362,34 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
             {yMinM.toFixed(1)}m
           </text>
 
+          {/* Eye -> Arrow Tip Sight Ray extending down to Gap Aim Point on Target Plane */}
+          <line
+            x1={toX(0)}
+            y1={toSideY(0)}
+            x2={toX(maxD)}
+            y2={toSideY(aimYM)}
+            stroke="#047857"
+            strokeWidth="1.5"
+            strokeDasharray="5 4"
+          />
+          <circle
+            cx={toX(maxD)}
+            cy={toSideY(aimYM)}
+            r={4}
+            fill="#047857"
+            stroke="#FFFFFF"
+            strokeWidth="1.5"
+          />
+          <text
+            x={toX(maxD) - 8}
+            y={Math.min(sideTop + sideHeight - 6, toSideY(aimYM) + 14)}
+            textAnchor="end"
+            className="fill-emerald-800 text-[10px] font-mono font-medium"
+          >
+            箭头瞄点 {aimYM >= 0 ? '+' : ''}
+            {aimYM.toFixed(2)}m
+          </text>
+
           {/* Target face vertical marker on side view */}
           <line
             x1={toX(maxD)}
@@ -433,40 +397,32 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
             x2={toX(maxD)}
             y2={Math.min(sideTop + sideHeight - 4, toSideY(-params.targetFaceCm / 200))}
             stroke="#CA8A04"
-            strokeWidth="4"
+            strokeWidth="4.5"
             strokeLinecap="round"
           />
 
-          {/* Calm reference trajectory */}
-          <path
-            d={buildSidePath(solution.calmTrajectory)}
-            fill="none"
-            stroke="#94A3B8"
-            strokeWidth="1.5"
-            strokeDasharray="5 4"
-          />
-
-          {/* Compensated trajectory */}
-          {showCompensated && (
+          {/* Optional trajectory when aiming arrow tip directly at bullseye */}
+          {showBullseyeAimArc && (
             <path
-              d={buildSidePath(solution.compensatedTrajectory)}
+              d={buildSidePath(solution.pointOnSightTrajectory)}
               fill="none"
-              stroke="#047857"
-              strokeWidth="1.75"
-              opacity={0.85}
+              stroke="#D97706"
+              strokeWidth="1.5"
+              strokeDasharray="4 3"
+              opacity={0.8}
             />
           )}
 
-          {/* Live uncompensated wind trajectory */}
+          {/* Actual trajectory hitting bullseye */}
           <path
-            d={buildSidePath(solution.windTrajectory)}
+            d={buildSidePath(solution.hitBullseyeTrajectory)}
             fill="none"
-            stroke="#DC2626"
-            strokeWidth="2.25"
+            stroke="#1D4ED8"
+            strokeWidth="2.4"
           />
 
           {/* Apex callout */}
-          {apexPt && apexPt.losHeight > 0.08 && (
+          {apexPt && apexPt.losHeight > 0.06 && (
             <g>
               <line
                 x1={toX(apexPt.losDist)}
@@ -482,7 +438,7 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
                 cy={toSideY(apexPt.losHeight)}
                 r={3.5}
                 fill="#FFFFFF"
-                stroke="#DC2626"
+                stroke="#1D4ED8"
                 strokeWidth="1.75"
               />
               <text
@@ -496,195 +452,33 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
             </g>
           )}
 
-          {/* Animated arrow position in side view */}
+          {/* Animated arrow position */}
           <circle
-            cx={toX(animWindPt.losDist)}
-            cy={toSideY(animWindPt.losHeight)}
+            cx={toX(animPt.losDist)}
+            cy={toSideY(animPt.losHeight)}
             r={4.5}
-            fill="#DC2626"
+            fill="#1D4ED8"
             stroke="#FFFFFF"
             strokeWidth="1.75"
           />
-          {showCompensated && (
-            <circle
-              cx={toX(animCompPt.losDist)}
-              cy={toSideY(animCompPt.losHeight)}
-              r={3.5}
-              fill="#047857"
-              stroke="#FFFFFF"
-              strokeWidth="1.5"
-            />
-          )}
 
-          {/* ================= BOTTOM PANEL: TOP-DOWN WIND DRIFT ================= */}
-          <text
-            x={padLeft}
-            y={topViewTop - 10}
-            className="fill-slate-700 text-[11px] font-semibold"
-          >
-            俯视水平风偏轨迹（左偏向上 / 右偏向下）
-          </text>
-          <text
-            x={svgWidth - padRight}
-            y={topViewTop - 10}
-            textAnchor="end"
-            className="fill-slate-400 text-[10px] font-mono"
-          >
-            终端横偏 {solution.centerAimImpact.xCm >= 0 ? '右' : '左'}
-            {Math.abs(solution.centerAimImpact.xCm).toFixed(1)} cm
-          </text>
-
-          <rect
-            x={padLeft}
-            y={topViewTop}
-            width={plotWidth}
-            height={topViewHeight}
-            fill="#FAFBFC"
-            stroke="#E2E8F0"
-            strokeWidth="1"
-          />
-
-          {/* Subtle directional wind streamlines in top-down panel */}
-          {hasWind &&
-            [0.2, 0.4, 0.6, 0.8].map((fx, i) => {
-              const cx = padLeft + plotWidth * fx;
-              const cy = topViewTop + topViewHeight * (i % 2 === 0 ? 0.32 : 0.68);
-              const len = 18 + Math.min(20, params.windSpeedMs * 1.4);
-              return (
-                <line
-                  key={`wind-stream-${i}`}
-                  x1={cx - wUnitX * len * 0.5}
-                  y1={cy - wUnitY * len * 0.5}
-                  x2={cx + wUnitX * len * 0.5}
-                  y2={cy + wUnitY * len * 0.5}
-                  stroke="#BFDBFE"
-                  strokeWidth="1.25"
-                  markerEnd="url(#streamline-arrow)"
-                />
-              );
-            })}
-
-          {/* Centerline z = 0 */}
-          <line
-            x1={padLeft}
-            y1={toTopY(0)}
-            x2={svgWidth - padRight}
-            y2={toTopY(0)}
-            stroke="#94A3B8"
-            strokeWidth="1"
-            strokeDasharray="4 4"
-          />
-
-          {/* Top-down Y-axis labels */}
-          <text
-            x={padLeft - 6}
-            y={topViewTop + 12}
-            textAnchor="end"
-            className="fill-slate-400 text-[10px] font-mono"
-          >
-            左{zHalfSpanCm}
-          </text>
-          <text
-            x={padLeft - 6}
-            y={toTopY(0) + 3}
-            textAnchor="end"
-            className="fill-slate-600 text-[10px] font-mono font-medium"
-          >
-            0cm
-          </text>
-          <text
-            x={padLeft - 6}
-            y={topViewTop + topViewHeight - 4}
-            textAnchor="end"
-            className="fill-slate-400 text-[10px] font-mono"
-          >
-            右{zHalfSpanCm}
-          </text>
-
-          {/* Target face width bar in top-down view */}
-          <line
-            x1={toX(maxD)}
-            y1={Math.max(topViewTop + 4, toTopY(-params.targetFaceCm / 2))}
-            x2={toX(maxD)}
-            y2={Math.min(topViewTop + topViewHeight - 4, toTopY(params.targetFaceCm / 2))}
-            stroke="#CA8A04"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
-
-          {/* Compensated top-down curve */}
-          {showCompensated && (
-            <path
-              d={buildTopPath(solution.compensatedTrajectory)}
-              fill="none"
-              stroke="#047857"
-              strokeWidth="1.75"
-              opacity={0.85}
-            />
-          )}
-
-          {/* Uncompensated top-down wind drift curve */}
-          <path
-            d={buildTopPath(solution.windTrajectory)}
-            fill="none"
-            stroke="#DC2626"
-            strokeWidth="2.25"
-          />
-
-          {/* Animated arrow in top-down view */}
-          <circle
-            cx={toX(animWindPt.losDist)}
-            cy={toTopY(animWindPt.z * 100)}
-            r={4.5}
-            fill="#DC2626"
-            stroke="#FFFFFF"
-            strokeWidth="1.75"
-          />
-          {showCompensated && (
-            <circle
-              cx={toX(animCompPt.losDist)}
-              cy={toTopY(animCompPt.z * 100)}
-              r={3.5}
-              fill="#047857"
-              stroke="#FFFFFF"
-              strokeWidth="1.5"
-            />
-          )}
-
-          {/* Synchronized vertical hover probe */}
-          {probeWind && (
+          {/* Hover probe */}
+          {probePt && (
             <g className="pointer-events-none">
               <line
-                x1={toX(probeWind.losDist)}
+                x1={toX(probePt.losDist)}
                 y1={sideTop}
-                x2={toX(probeWind.losDist)}
+                x2={toX(probePt.losDist)}
                 y2={sideTop + sideHeight}
-                stroke="#1D4ED8"
-                strokeWidth="1"
-                strokeDasharray="3 2"
-              />
-              <line
-                x1={toX(probeWind.losDist)}
-                y1={topViewTop}
-                x2={toX(probeWind.losDist)}
-                y2={topViewTop + topViewHeight}
-                stroke="#1D4ED8"
+                stroke="#0F172A"
                 strokeWidth="1"
                 strokeDasharray="3 2"
               />
               <circle
-                cx={toX(probeWind.losDist)}
-                cy={toSideY(probeWind.losHeight)}
+                cx={toX(probePt.losDist)}
+                cy={toSideY(probePt.losHeight)}
                 r={4}
-                fill="#1D4ED8"
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-              <circle
-                cx={toX(probeWind.losDist)}
-                cy={toTopY(probeWind.z * 100)}
-                r={4}
-                fill="#1D4ED8"
+                fill="#0F172A"
                 stroke="#FFFFFF"
                 strokeWidth="1.5"
               />

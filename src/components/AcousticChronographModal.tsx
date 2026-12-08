@@ -14,17 +14,17 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
-  BallisticParams,
   computeSpeedOfSound,
   detectShotPeaks,
+  GapBallisticParams,
   MPS_TO_FPS,
   solveAcousticSpeed,
-  solveBallistics,
+  solveGapBallistics,
 } from '../lib/ballistics';
 
 interface AcousticChronographModalProps {
   isOpen: boolean;
-  params: BallisticParams;
+  params: GapBallisticParams;
   onClose: () => void;
   onApplySpeed: (initialSpeedMs: number) => void;
 }
@@ -56,14 +56,12 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
   );
   const [micDistanceM, setMicDistanceM] = useState<number>(0.5);
 
-  // Audio recording / loaded buffer state
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [liveLevel, setLiveLevel] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [audioData, setAudioData] = useState<AudioData | null>(null);
 
-  // Waveform selection markers (in seconds)
   const [t1Sec, setT1Sec] = useState(0);
   const [t2Sec, setT2Sec] = useState(0);
   const [activeMarker, setActiveMarker] = useState<'t1' | 't2'>('t1');
@@ -71,10 +69,8 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
   const [draggingMarker, setDraggingMarker] = useState<'t1' | 't2' | null>(null);
   const [playheadSec, setPlayheadSec] = useState<number | null>(null);
 
-  // Multi-shot log
   const [shotLog, setShotLog] = useState<RecordedShot[]>([]);
 
-  // Refs for Web Audio capture and playback
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -86,16 +82,14 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Sync test distance when modal opens
   useEffect(() => {
     if (isOpen) {
-      const clampedDist = Math.min(90, Math.max(10, params.targetDistanceM));
+      const clampedDist = Math.min(70, Math.max(10, params.targetDistanceM));
       setTestDistanceM(clampedDist);
       setMicDistanceM((prev) => Math.min(clampedDist, prev));
     }
   }, [isOpen, params.targetDistanceM]);
 
-  // Clean up audio streams when closing or unmounting
   const stopCaptureResources = () => {
     if (recordTimerRef.current !== null) {
       window.clearInterval(recordTimerRef.current);
@@ -136,11 +130,9 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  // Physical search bounds for auto peak detection
   const { minExpectedDeltaS, maxExpectedDeltaS } = useMemo(() => {
     const c = computeSpeedOfSound(params.temperatureC);
     const delay = (testDistanceM - 2 * Math.min(testDistanceM, micDistanceM)) / c;
-    // Plausible bow speeds: 120 m/s (fastest) down to 32 m/s (slowest)
     const minFlight = testDistanceM / 120;
     const maxFlight = testDistanceM / 32;
     return {
@@ -173,10 +165,13 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
       });
       streamRef.current = stream;
 
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = audioCtxRef.current && audioCtxRef.current.state !== 'closed'
-        ? audioCtxRef.current
-        : new AudioCtx();
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx =
+        audioCtxRef.current && audioCtxRef.current.state !== 'closed'
+          ? audioCtxRef.current
+          : new AudioCtx();
       audioCtxRef.current = ctx;
       if (ctx.state === 'suspended') {
         await ctx.resume();
@@ -194,7 +189,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
         copy.set(input);
         chunksRef.current.push(copy);
 
-        // Compute quick peak meter for visual feedback
         let peak = 0;
         for (let i = 0; i < input.length; i += 8) {
           const a = Math.abs(input[i]);
@@ -222,8 +216,8 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     } catch (err) {
       const message =
         err instanceof Error && err.name === 'NotAllowedError'
-          ? '未获得麦克风权限。请在浏览器地址栏允许麦克风访问，或点击“导入录音文件”/“生成演示波形”体验测速。'
-          : '无法启动麦克风录音（当前设备可能无可用麦克风）。你可以导入手机录音文件或点击“生成演示波形”测试。';
+          ? '未获得麦克风权限。请在浏览器地址栏允许麦克风访问，或点击“导入录音文件”/“生成模拟演示波形”体验测速。'
+          : '无法启动麦克风录音（当前设备可能无可用麦克风）。你可以导入手机录音文件或点击“生成模拟演示波形”测试。';
       setErrorMsg(message);
       setIsRecording(false);
       stopCaptureResources();
@@ -261,14 +255,16 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
 
     try {
       const arrayBuf = await file.arrayBuffer();
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = audioCtxRef.current && audioCtxRef.current.state !== 'closed'
-        ? audioCtxRef.current
-        : new AudioCtx();
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx =
+        audioCtxRef.current && audioCtxRef.current.state !== 'closed'
+          ? audioCtxRef.current
+          : new AudioCtx();
       audioCtxRef.current = ctx;
 
       const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-      // Mix down to mono
       const len = decoded.length;
       const mono = new Float32Array(len);
       const ch0 = decoded.getChannelData(0);
@@ -287,21 +283,18 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     }
   };
 
-  /** Synthesize a physically realistic bow release + target impact shot using current bow settings */
   const handleGenerateDemoShot = () => {
     setErrorMsg(null);
     stopCaptureResources();
 
     const sampleRate = 44100;
-    const simSol = solveBallistics({
+    const simSol = solveGapBallistics({
       ...params,
       targetDistanceM: testDistanceM,
-      zeroDistanceM: testDistanceM,
       slopeDeg: 0,
     });
     const c = computeSpeedOfSound(params.temperatureC);
     const soundDelay = (testDistanceM - 2 * Math.min(testDistanceM, micDistanceM)) / c;
-    // Add slight realistic shot-to-shot variation (+/- 1.5%)
     const jitter = 1 + (Math.random() - 0.5) * 0.03;
     const trueDeltaS = Math.max(0.08, simSol.flightTimeS * jitter + soundDelay);
 
@@ -311,12 +304,10 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     const totalSamples = Math.floor(durationS * sampleRate);
     const samples = new Float32Array(totalSamples);
 
-    // Subtle outdoor range wind noise floor
     for (let i = 0; i < totalSamples; i++) {
       samples[i] = (Math.random() * 2 - 1) * 0.012;
     }
 
-    // 1. Bowstring release twang at tRelease (sharp click + damped 190Hz/380Hz string vibration)
     const relStart = Math.floor(tRelease * sampleRate);
     const relLen = Math.floor(0.14 * sampleRate);
     for (let k = 0; k < relLen && relStart + k < totalSamples; k++) {
@@ -328,7 +319,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
       samples[relStart + k] += Math.max(-0.95, Math.min(0.95, click + twang));
     }
 
-    // 2. Target foam/straw thud at tImpact (low-frequency damped thump, attenuated by distance)
     const impStart = Math.floor(tImpact * sampleRate);
     const impLen = Math.floor(0.09 * sampleRate);
     const distAtten = Math.max(0.28, 1 - (testDistanceM - micDistanceM) * 0.008);
@@ -362,10 +352,13 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
       playRafRef.current = null;
     }
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = audioCtxRef.current && audioCtxRef.current.state !== 'closed'
-      ? audioCtxRef.current
-      : new AudioCtx();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx =
+      audioCtxRef.current && audioCtxRef.current.state !== 'closed'
+        ? audioCtxRef.current
+        : new AudioCtx();
     audioCtxRef.current = ctx;
     if (ctx.state === 'suspended') {
       ctx.resume();
@@ -397,14 +390,12 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     playRafRef.current = requestAnimationFrame(tick);
   };
 
-  // Measured interval and physics speed inversion
   const measuredDeltaS = Math.max(0, Math.abs(t2Sec - t1Sec));
   const acousticResult = useMemo(
     () => solveAcousticSpeed(params, testDistanceM, micDistanceM, measuredDeltaS),
     [params, testDistanceM, micDistanceM, measuredDeltaS]
   );
 
-  // Waveform visible time window
   const { viewStartS, viewEndS } = useMemo(() => {
     if (!audioData) return { viewStartS: 0, viewEndS: 1 };
     if (!zoomed) return { viewStartS: 0, viewEndS: audioData.durationS };
@@ -417,7 +408,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     return { viewStartS: s, viewEndS: Math.max(s + 0.1, e) };
   }, [audioData, zoomed, t1Sec, t2Sec]);
 
-  // Downsample visible waveform into crisp min/max vertical bars
   const waveformBars = useMemo(() => {
     if (!audioData) return [];
     const barCount = 260;
@@ -535,7 +525,7 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
               声学测速仪（录音时间差反推离弦初速）
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              录制撒放与中靶声音，自动扣除声速传播延迟并结合当前箭支风阻反推真实离弦初速
+              测得初速应用后，会自动校准当前弓的能量模型基准，使换算不同箭头配重的初速更贴合实弓
             </p>
           </div>
           <button
@@ -548,9 +538,9 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
           </button>
         </div>
 
-        {/* Scrollable Content */}
+        {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-200">
-          {/* Step 1: Test Geometry (Distance + Mic Placement) */}
+          {/* Test Geometry */}
           <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-5 bg-slate-50/50">
             <div className="space-y-2">
               <div className="flex items-baseline justify-between text-xs">
@@ -565,7 +555,7 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                 id="chrono-dist"
                 type="range"
                 min={10}
-                max={90}
+                max={70}
                 step={1}
                 value={testDistanceM}
                 onChange={(e) => {
@@ -642,7 +632,7 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
             </div>
           </div>
 
-          {/* Step 2: Capture Controls & Oscilloscope Waveform */}
+          {/* Capture & Waveform */}
           <div className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -709,7 +699,11 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                     onClick={() => setZoomed((z) => !z)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded transition-colors whitespace-nowrap"
                   >
-                    {zoomed ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
+                    {zoomed ? (
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    ) : (
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    )}
                     {zoomed ? '全景波形' : '局部放大'}
                   </button>
                 </div>
@@ -722,7 +716,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
               </div>
             )}
 
-            {/* Live Recording Meter OR Interactive Waveform */}
             {isRecording ? (
               <div className="border border-slate-200 rounded-md bg-slate-50 p-6 space-y-3 text-center">
                 <div className="flex items-center justify-center gap-2 text-xs font-medium text-red-600">
@@ -736,7 +729,7 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                   />
                 </div>
                 <div className="font-mono tabular-nums text-xs text-slate-500">
-                  已录制 {recordingSec.toFixed(2)} s · 采样已关闭降噪与自动增益以保留瞬态尖峰
+                  已录制 {recordingSec.toFixed(2)} s · 已关闭降噪与自动增益以保留瞬态尖峰
                 </div>
               </div>
             ) : audioData ? (
@@ -744,7 +737,7 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span>{audioData.sourceLabel}</span>
                   <span className="font-mono tabular-nums">
-                    在波形上点击或拖拽蓝色 T1（撒放）与红色 T2（命中）准线校准起点
+                    点击或拖拽蓝色 T1（撒放）与红色 T2（命中）准线校准起止点
                   </span>
                 </div>
 
@@ -758,7 +751,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                     onPointerUp={handleWavePointerUp}
                     onPointerCancel={handleWavePointerUp}
                   >
-                    {/* Center zero axis */}
                     <line
                       x1={padX}
                       y1={svgH / 2}
@@ -768,7 +760,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                       strokeWidth="1"
                     />
 
-                    {/* Highlighted flight window between T1 and T2 */}
                     <rect
                       x={Math.max(padX, timeToX(tLow))}
                       y={16}
@@ -780,7 +771,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                       fill="rgba(29, 78, 216, 0.08)"
                     />
 
-                    {/* Amplitude bars */}
                     {waveformBars.map((norm, i) => {
                       const x = padX + ((i + 0.5) / waveformBars.length) * plotW;
                       const halfH = Math.max(1.5, norm * (svgH * 0.36));
@@ -799,7 +789,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                       );
                     })}
 
-                    {/* Playhead */}
                     {playheadSec !== null && playheadSec >= viewStartS && playheadSec <= viewEndS && (
                       <line
                         x1={timeToX(playheadSec)}
@@ -811,7 +800,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                       />
                     )}
 
-                    {/* T1 Release Marker */}
                     {t1Sec >= viewStartS && t1Sec <= viewEndS && (
                       <g>
                         <line
@@ -841,7 +829,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                       </g>
                     )}
 
-                    {/* T2 Impact Marker */}
                     {t2Sec >= viewStartS && t2Sec <= viewEndS && (
                       <g>
                         <line
@@ -871,7 +858,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                       </g>
                     )}
 
-                    {/* Time axis labels */}
                     {[0, 0.25, 0.5, 0.75, 1].map((f) => {
                       const t = viewStartS + f * viewSpan;
                       return (
@@ -889,7 +875,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                   </svg>
                 </div>
 
-                {/* Millisecond Fine-Nudge Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="inline-flex rounded border border-slate-200 p-0.5 bg-slate-50">
                     <button
@@ -936,12 +921,12 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                   点击“开始录音测速”录制一箭，或导入已有录音 / 生成演示波形
                 </p>
                 <p className="text-xs text-slate-500 max-w-xl mx-auto">
-                  提示：把手机放在靶道中点时，撒放声与中靶声的传播延迟自动抵消，测速误差最小；若放在射手身旁，系统会自动按当前气温（声速 {computeSpeedOfSound(params.temperatureC).toFixed(1)} m/s）扣除回声延迟。
+                  提示：把手机放在靶道中点时，撒放声与中靶声的传播延迟自动抵消；若放在射手身旁，系统会自动按当前气温（声速{' '}
+                  {computeSpeedOfSound(params.temperatureC).toFixed(1)} m/s）扣除声学延迟。
                 </p>
               </div>
             )}
 
-            {/* Step 3: Live Acoustic Speed Inversion Readout */}
             {audioData && (
               <div className="border border-slate-200 rounded-md divide-y sm:divide-y-0 sm:divide-x divide-slate-200 grid grid-cols-2 sm:grid-cols-4 bg-white">
                 <div className="p-3.5 space-y-1">
@@ -983,13 +968,15 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                 </div>
 
                 <div className="p-3.5 space-y-1 bg-blue-50/40">
-                  <div className="text-[11px] font-medium text-blue-800">反推离弦初速（含风阻补偿）</div>
+                  <div className="text-[11px] font-medium text-blue-800">反推离弦初速（含阻力补偿）</div>
                   <div className="text-lg font-mono tabular-nums font-bold text-blue-700">
                     {acousticResult.isValid ? Math.round(acousticResult.initialSpeedFps) : '--'}
                     <span className="text-xs font-normal ml-1">fps</span>
                   </div>
                   <div className="text-[11px] font-mono text-blue-900/70">
-                    {acousticResult.isValid ? `${acousticResult.initialSpeedMs.toFixed(1)} m/s` : '请校准标记'}
+                    {acousticResult.isValid
+                      ? `${acousticResult.initialSpeedMs.toFixed(1)} m/s`
+                      : '请校准标记'}
                   </div>
                 </div>
               </div>
@@ -1002,7 +989,6 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
             )}
           </div>
 
-          {/* Step 4: Multi-Shot Averaging Log */}
           {shotLog.length > 0 && (
             <div className="p-5 space-y-3 bg-slate-50/40">
               <div className="flex items-center justify-between text-xs">
@@ -1057,7 +1043,7 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
           )}
         </div>
 
-        {/* Footer Actions */}
+        {/* Footer */}
         <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -1091,9 +1077,9 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
             >
               <Check className="w-3.5 h-3.5" />
               {groupAvgMs
-                ? `应用组平均初速 (${Math.round(groupAvgMs * MPS_TO_FPS)} fps)`
+                ? `应用并校准能量基准 (${Math.round(groupAvgMs * MPS_TO_FPS)} fps)`
                 : acousticResult.isValid && audioData
-                ? `应用当前初速 (${Math.round(acousticResult.initialSpeedFps)} fps)`
+                ? `应用并校准能量基准 (${Math.round(acousticResult.initialSpeedFps)} fps)`
                 : '应用初速到弹道系统'}
             </button>
           </div>

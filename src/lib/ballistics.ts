@@ -1,141 +1,279 @@
 export type FletchingType = 'spin' | 'vane' | 'feather';
 export type TargetFaceSize = 40 | 60 | 80 | 122;
+export type BowType = 'ilf' | 'hunting' | 'trad';
 
-export interface BallisticParams {
-  /** Arrow initial launch speed in m/s */
-  initialSpeedMs: number;
-  /** Arrow total mass in grains (1 gr = 0.06479891 g) */
-  arrowMassGrains: number;
+export interface GapBallisticParams {
+  /** Bow limb architecture (determines F-D fullness, efficiency & virtual limb mass) */
+  bowType: BowType;
+  /** Bow draw weight (lbs, evaluated at standard 28" draw length) */
+  drawWeightLbs: number;
+  /** Arrow point + insert weight in grains */
+  pointWeightGrains: number;
+  /** Bare arrow shaft weight in grains */
+  shaftGrains: number;
+  /** Nock + fletching + pin/bushing weight in grains */
+  rearGrains: number;
+  /** Arrow length from nock throat to tip in cm (e.g. 30" = 76.2 cm) */
+  arrowLengthCm: number;
+  /** Vertical distance from eye down to arrow nock at full draw in cm */
+  eyeToNockCm: number;
   /** Arrow outer shaft diameter in mm */
   shaftDiameterMm: number;
   /** Fletching drag profile */
   fletching: FletchingType;
-  /** Vertical offset from eye/peep sight line down to arrow rest in cm */
-  sightOffsetCm: number;
-  /** Horizontal distance from eye to sight pin in cm */
-  eyeToSightCm: number;
+  /** Whether launch speed automatically updates from bow energy model */
+  autoSpeedFromEnergy: boolean;
+  /** Manual launch speed override in m/s (used when autoSpeedFromEnergy is false) */
+  manualSpeedMs: number;
+  /** Speed calibration multiplier from chronograph / acoustic measurement (1.0 = pure theory) */
+  speedCalibrationFactor: number;
+  /** Bow virtual limb mass in grains (auto-updated by bowType, fine-tunable in advanced) */
+  virtualLimbMassGrains: number;
   /** Line-of-sight distance to target in meters */
   targetDistanceM: number;
-  /** Sight zeroing distance on flat ground in calm wind (meters) */
-  zeroDistanceM: number;
   /** Terrain slope angle in degrees (+ uphill, - downhill) */
   slopeDeg: number;
-  /** Wind speed in m/s */
-  windSpeedMs: number;
-  /**
-   * Wind incoming direction in degrees (clock convention):
-   * 0° (12 o'clock) = pure headwind (blowing from target toward archer)
-   * 90° (3 o'clock) = from right (pushes arrow left)
-   * 180° (6 o'clock) = pure tailwind (blowing from archer toward target)
-   * 270° (9 o'clock) = from left (pushes arrow right)
-   */
-  windAngleDeg: number;
+  /** Standard World Archery target face diameter in cm */
+  targetFaceCm: TargetFaceSize;
+  /** Bullseye height above ground in cm (WA standard 130 cm) */
+  targetCenterHeightCm: number;
   /** Air temperature in Celsius */
   temperatureC: number;
   /** Range altitude above sea level in meters */
   altitudeM: number;
-  /** Standard World Archery target face diameter in cm */
-  targetFaceCm: TargetFaceSize;
 }
 
 export interface TrajectoryPoint {
   /** Flight time in seconds */
   t: number;
-  /** Horizontal distance along ground (m) */
+  /** Horizontal world coordinate (m) */
   x: number;
-  /** World vertical height relative to eye/sight origin (m) */
+  /** Vertical world coordinate relative to eye origin (m) */
   y: number;
-  /** Lateral deviation in meters (+ right, - left) */
-  z: number;
-  /** Distance projected along line-of-sight (m) */
+  /** Distance projected along eye-to-bullseye line of sight (m) */
   losDist: number;
-  /** Perpendicular height relative to line-of-sight (m) */
+  /** Perpendicular height relative to line of sight (m) */
   losHeight: number;
-  /** Instantaneous ground-frame speed (m/s) */
+  /** Instantaneous speed (m/s) */
   speed: number;
-  /** Gravity drop below initial launch tangent line (m, positive downward) */
+  /** Gravity drop below initial shaft tangent line (m, positive downward) */
   dropFromBore: number;
 }
 
-export interface TargetCoordinate {
-  /** Horizontal offset on target face in cm (+ right, - left) */
-  xCm: number;
-  /** Vertical offset on target face in cm (+ high, - low) */
-  yCm: number;
-  /** Radial distance from center in cm */
-  radiusCm: number;
-  /** Offset expressed in target rings */
-  ringsOffset: number;
-  /** Predicted World Archery ring score label */
-  scoreLabel: string;
-  /** Numeric ring score (0 for miss, 10 for 10/X) */
-  scoreNumeric: number;
+export interface ArrowFocInfo {
+  totalMassGrains: number;
+  totalMassGrams: number;
+  focPct: number;
+  balanceFromNockCm: number;
+  statusLabel: string;
+  advice: string;
 }
 
-export interface SightAdjustment {
-  /** Sight pin horizontal shift in mm (+ move right, - move left; follows miss direction) */
-  horizontalMm: number;
-  /** Sight pin vertical shift in mm (+ move up, - move down; follows miss direction) */
-  verticalMm: number;
-  /** Clicks assuming 0.1mm per micrometer click */
-  horizontalClicks: number;
-  verticalClicks: number;
-}
-
-export interface BallisticSolution {
-  /** Zeroed launch elevation angle relative to line-of-sight in degrees */
-  zeroPinAngleDeg: number;
-  /** Actual launch pitch angle in world coordinates (degrees) */
-  launchPitchDeg: number;
+export interface GapBallisticSolution {
+  /** Effective launch speed used for calculation (m/s) */
+  effectiveSpeedMs: number;
+  /** Effective launch speed in FPS */
+  effectiveSpeedFps: number;
+  /** Arrow total mass & FOC metrics */
+  foc: ArrowFocInfo;
   /** Air density (kg/m³) */
   airDensity: number;
-  /** Effective aerodynamic drag factor k (1/m) */
+  /** Aerodynamic drag factor k (1/m) */
   dragFactorK: number;
-  /** Crosswind component (m/s, + blowing right, - blowing left) */
-  crosswindMs: number;
-  /** Head/Tailwind component (m/s, + tailwind, - headwind) */
-  headTailwindMs: number;
-  /** Calm-weather zeroed trajectory at current distance & slope */
-  calmTrajectory: TrajectoryPoint[];
-  /** Actual wind-affected trajectory when aiming dead center (X-ring) */
-  windTrajectory: TrajectoryPoint[];
-  /** Compensated trajectory when aiming at the recommended hold-off point */
-  compensatedTrajectory: TrajectoryPoint[];
-  /** Impact on target face if archer aims dead center with current zeroed sight */
-  centerAimImpact: TargetCoordinate;
-  /** Recommended hold-off aim point on target face to hit X-ring */
-  recommendedAimPoint: TargetCoordinate;
-  /** Micrometer sight pin adjustment ("Follow the arrow" rule) */
-  sightAdjustment: SightAdjustment;
-  /** Key flight telemetry for windTrajectory */
+  /** Angle between arrow shaft axis and eye-to-tip sight ray (degrees) */
+  tipSightAngleDeg: number;
+  /** Launch pitch angle required to hit bullseye at targetDistanceM (degrees) */
+  launchPitchDeg: number;
+  /**
+   * Required vertical aim point of the arrow tip on the target plane (cm).
+   * Negative = aim BELOW bullseye (normal gap before Point-On).
+   * Positive = aim ABOVE bullseye (beyond Point-On).
+   */
+  aimYCm: number;
+  /** Height of recommended aim point above ground (cm; can be negative if below ground) */
+  aimHeightAboveGroundCm: number;
+  /** Exact Point-On (归零) distance where Gap = 0m (meters, null if beyond 110m) */
+  pointOnDistanceM: number | null;
+  /** Distance at which downward gap reaches maximum (m) */
+  maxGapDistanceM: number;
+  /** Maximum downward gap magnitude (cm, positive value representing distance below bullseye) */
+  maxGapBelowCm: number;
+  /** Gap at standard 18m indoor/outdoor reference (cm, negative = below bullseye) */
+  gapAt18mCm: number;
+  /** Gap at standard 30m reference (cm, negative = below bullseye) */
+  gapAt30mCm: number;
+  /** Impact height on target plane if archer aims tip dead-center at bullseye (cm, + high / - low) */
+  bullseyeAimImpactYCm: number;
+  /** Trajectory hitting bullseye when aiming at recommended gap */
+  hitBullseyeTrajectory: TrajectoryPoint[];
+  /** Trajectory if archer places arrow tip dead-center on bullseye */
+  pointOnSightTrajectory: TrajectoryPoint[];
+  /** Flight telemetry for hitting bullseye */
   flightTimeS: number;
   terminalSpeedMs: number;
   kineticEnergyJ: number;
   momentumNs: number;
   maxApexAboveLosM: number;
   totalGravityDropCm: number;
-  /** Wind-only vertical shift vs calm reference (cm) */
-  windVerticalShiftCm: number;
-  /** Slope-only vertical shift vs flat ground (cm) */
-  slopeVerticalShiftCm: number;
 }
 
-export interface SightTapeRow {
+export interface WeightComparisonSeries {
+  pointWeightGrains: number;
+  isCurrent: boolean;
+  totalMassGrains: number;
+  speedMs: number;
+  speedFps: number;
+  focPct: number;
+  focStatus: string;
+  gap18mCm: number;
+  gap30mCm: number;
+  maxGapBelowCm: number;
+  maxGapDistM: number;
+  pointOnDistanceM: number | null;
+  /** Sampled gap curve points from 5m to 65m */
+  curve: Array<{ distanceM: number; aimYCm: number }>;
+}
+
+export interface GapRangeCardRow {
   distanceM: number;
   flightTimeS: number;
   terminalSpeedMs: number;
   speedRetentionPct: number;
-  dropBelowZeroLineCm: number;
-  sightScaleMm: number;
-  windDriftCm: number;
-  windDriftRings: number;
-  uncompensatedScore: string;
+  aimYCm: number;
+  aimHeightAboveGroundCm: number;
+  bullseyeAimImpactYCm: number;
+  note: string;
+}
+
+export interface AcousticSpeedResult {
+  speedOfSoundMs: number;
+  soundDelayBiasS: number;
+  trueFlightTimeS: number;
+  averageSpeedMs: number;
+  initialSpeedMs: number;
+  initialSpeedFps: number;
+  isValid: boolean;
+  warning?: string;
 }
 
 const GRAVITY = 9.80665;
 const GRAINS_TO_KG = 0.00006479891;
+const GRAINS_TO_GRAMS = 0.06479891;
+const LBS_TO_NEWTONS = 4.4482216;
 export const MPS_TO_FPS = 3.280839895;
 export const FPS_TO_MPS = 1 / MPS_TO_FPS;
+export const INCH_TO_CM = 2.54;
+
+export const BOW_TYPE_SPECS: Record<
+  BowType,
+  { label: string; fdFactor: number; internalEfficiency: number; defaultLimbMassGr: number }
+> = {
+  ilf: {
+    label: '现代光弓/竞技反曲',
+    fdFactor: 0.59,
+    internalEfficiency: 0.94,
+    defaultLimbMassGr: 105,
+  },
+  hunting: {
+    label: '美猎反曲',
+    fdFactor: 0.56,
+    internalEfficiency: 0.92,
+    defaultLimbMassGr: 130,
+  },
+  trad: {
+    label: '传统弓/长弓',
+    fdFactor: 0.52,
+    internalEfficiency: 0.90,
+    defaultLimbMassGr: 160,
+  },
+};
+
+/** Compute total arrow mass in grains */
+export function getTotalArrowMassGrains(params: GapBallisticParams): number {
+  return Math.max(100, params.pointWeightGrains + params.shaftGrains + params.rearGrains);
+}
+
+const STANDARD_DRAW_LENGTH_IN = 28.0;
+
+/** Compute stored mechanical energy (Joules) of bow from draw weight & bow type at standard 28" draw */
+export function computeBowStoredEnergyJ(params: GapBallisticParams): number {
+  const spec = BOW_TYPE_SPECS[params.bowType];
+  const braceHeightIn = 7.5;
+  const powerStrokeM = (STANDARD_DRAW_LENGTH_IN - braceHeightIn) * 0.0254;
+  const drawForceN = Math.max(10, params.drawWeightLbs) * LBS_TO_NEWTONS;
+  return spec.fdFactor * drawForceN * powerStrokeM;
+}
+
+/**
+ * Compute theoretical launch speed (m/s) directly from bow draw weight (at 28" standard draw),
+ * bow architecture, virtual limb mass, and total arrow mass.
+ */
+export function computeTheoreticalBowSpeedMs(
+  params: GapBallisticParams,
+  totalMassGrainsOverride?: number
+): number {
+  const spec = BOW_TYPE_SPECS[params.bowType];
+  const storedJ = computeBowStoredEnergyJ(params);
+  const deliverableJ = storedJ * spec.internalEfficiency;
+  const totalMassGr = totalMassGrainsOverride ?? getTotalArrowMassGrains(params);
+  const effectiveMassKg = Math.max(0.008, (totalMassGr + params.virtualLimbMassGrains) * GRAINS_TO_KG);
+  return Math.sqrt((2 * deliverableJ) / effectiveMassKg);
+}
+
+/** Effective launch speed for current parameter state (includes calibration multiplier if set) */
+export function computeEffectiveSpeedMs(params: GapBallisticParams): number {
+  if (!params.autoSpeedFromEnergy) {
+    return params.manualSpeedMs;
+  }
+  return computeTheoreticalBowSpeedMs(params) * params.speedCalibrationFactor;
+}
+
+/** Compute Front-of-Center (FOC %) and balance guidance from component weights */
+export function computeArrowFoc(params: GapBallisticParams): ArrowFocInfo {
+  const totalMassGrains = getTotalArrowMassGrains(params);
+  const totalMassGrams = totalMassGrains * GRAINS_TO_GRAMS;
+  const L = Math.max(50, params.arrowLengthCm);
+
+  // Component center-of-mass fractions measured from nock throat (0) toward tip (1)
+  // Point + brass weighted insert merged near front end (~0.96 L; <0.6% FOC variance vs split)
+  const xRear = 0.08 * L;
+  const xShaft = 0.50 * L;
+  const xPoint = 0.965 * L;
+
+  const balanceFromNockCm =
+    (params.rearGrains * xRear + params.shaftGrains * xShaft + params.pointWeightGrains * xPoint) /
+    totalMassGrains;
+
+  const focPct = ((balanceFromNockCm - 0.5 * L) / L) * 100;
+
+  let statusLabel = '均衡靶射';
+  let advice = '重心均衡，适合室内外常规靶射与稳定飞行。';
+  if (focPct < 8) {
+    statusLabel = '重心偏后';
+    advice = 'FOC 偏低（<8%），飞行后段稳定性较弱，可适当加重箭头。';
+  } else if (focPct < 10) {
+    statusLabel = '轻头平稳';
+    advice = '偏轻头配置（8%–10%），初速快但远距下坠减幅有限。';
+  } else if (focPct <= 15) {
+    statusLabel = '均衡靶射';
+    advice = '经典靶射区间（10%–15%），兼顾姿态恢复与弹道平直度。';
+  } else if (focPct <= 20) {
+    statusLabel = '高 FOC 稳定';
+    advice = '高前置重心（15%–20%），可明显抬高远距瞄点；增重较多时需留意箭杆动态挠度变软。';
+  } else {
+    statusLabel = '极高 FOC（重头）';
+    advice = '超过 20% 极重头，显著缩短归零距离；建议配合更硬挠度（Spine 更小）箭杆以防偏箭。';
+  }
+
+  return {
+    totalMassGrains,
+    totalMassGrams,
+    focPct,
+    balanceFromNockCm,
+    statusLabel,
+    advice,
+  };
+}
 
 /** Compute air density (kg/m^3) from altitude (m) and temperature (C) */
 export function computeAirDensity(altitudeM: number, temperatureC: number): number {
@@ -145,20 +283,22 @@ export function computeAirDensity(altitudeM: number, temperatureC: number): numb
   return pressurePa / (287.058 * tempK);
 }
 
-/** Compute effective ballistic drag coefficient k (1/m) for an arrow */
-export function computeArrowDragK(params: BallisticParams): {
-  airDensity: number;
-  dragFactorK: number;
-} {
-  const airDensity = computeAirDensity(params.altitudeM, params.temperatureC);
-  const massKg = Math.max(0.005, params.arrowMassGrains * GRAINS_TO_KG);
+/** Compute effective ballistic drag coefficient k (1/m) in calm air */
+export function computeArrowDragK(
+  totalMassGrains: number,
+  shaftDiameterMm: number,
+  fletching: FletchingType,
+  altitudeM: number,
+  temperatureC: number
+): { airDensity: number; dragFactorK: number } {
+  const airDensity = computeAirDensity(altitudeM, temperatureC);
+  const massKg = Math.max(0.005, totalMassGrains * GRAINS_TO_KG);
 
-  // Calibrated effective drag area (Cd * A_ref) against World Archery / Easton outdoor charts
-  const shaftEffectiveArea = 1.85e-5 * Math.pow(params.shaftDiameterMm / 4.2, 1.15);
-  let fletchEffectiveArea = 5.4e-5; // spin vanes
-  if (params.fletching === 'vane') {
+  const shaftEffectiveArea = 1.85e-5 * Math.pow(shaftDiameterMm / 4.2, 1.15);
+  let fletchEffectiveArea = 5.4e-5;
+  if (fletching === 'vane') {
     fletchEffectiveArea = 7.8e-5;
-  } else if (params.fletching === 'feather') {
+  } else if (fletching === 'feather') {
     fletchEffectiveArea = 13.5e-5;
   }
 
@@ -166,54 +306,8 @@ export function computeArrowDragK(params: BallisticParams): {
   return { airDensity, dragFactorK };
 }
 
-/** Convert radial offset (cm) on a standard WA 10-ring target face to ring score */
-export function evaluateTargetCoord(
-  xCm: number,
-  yCm: number,
-  targetFaceCm: TargetFaceSize
-): TargetCoordinate {
-  const ringWidthCm = targetFaceCm / 20;
-  const radiusCm = Math.hypot(xCm, yCm);
-  const ringsOffset = radiusCm / ringWidthCm;
-
-  let scoreLabel = 'M 脱靶';
-  let scoreNumeric = 0;
-
-  if (radiusCm <= ringWidthCm * 0.5) {
-    scoreLabel = 'X (10环)';
-    scoreNumeric = 10;
-  } else if (radiusCm <= ringWidthCm * 10) {
-    const ring = Math.max(1, 11 - Math.ceil(radiusCm / ringWidthCm));
-    scoreLabel = `${ring} 环`;
-    scoreNumeric = ring;
-  }
-
-  return {
-    xCm,
-    yCm,
-    radiusCm,
-    ringsOffset,
-    scoreLabel,
-    scoreNumeric,
-  };
-}
-
-/** Decompose incoming wind vector into downrange (wx) and crosswind (wz) components */
-export function decomposeWind(windSpeedMs: number, windAngleDeg: number): {
-  wx: number;
-  wz: number;
-} {
-  const rad = (windAngleDeg * Math.PI) / 180;
-  // 0 deg = from 12 o'clock (headwind => wx < 0), 90 deg = from 3 o'clock (pushes left => wz < 0)
-  return {
-    wx: -windSpeedMs * Math.cos(rad),
-    wz: -windSpeedMs * Math.sin(rad),
-  };
-}
-
-interface SimRunResult {
+interface Sim2DResult {
   points: TrajectoryPoint[];
-  impactXCm: number;
   impactYCm: number;
   flightTimeS: number;
   terminalSpeedMs: number;
@@ -222,37 +316,25 @@ interface SimRunResult {
 }
 
 /**
- * 4th-order Runge-Kutta 3D aerodynamic arrow flight integrator.
- * Launches arrow from sight-offset rest with pitch (rad) and yaw (rad) relative to horizontal world frame.
+ * 4th-order Runge-Kutta 2D vertical-plane aerodynamic integrator (calm air).
+ * Arrow nock launches from eye-offset (h*sin(slope), -h*cos(slope)) at world pitch launchPitchRad.
  */
-function simulateFlight(
+function simulateCalmFlight(
   v0: number,
   dragK: number,
-  sightOffsetM: number,
+  eyeToNockM: number,
   targetDistM: number,
   slopeRad: number,
   launchPitchRad: number,
-  launchYawRad: number,
-  wx: number,
-  wz: number,
   recordPoints: boolean
-): SimRunResult {
+): Sim2DResult {
   const cosSlope = Math.cos(slopeRad);
   const sinSlope = Math.sin(slopeRad);
 
-  // Initial arrow position perpendicular below eye/sight origin
-  let x = sightOffsetM * sinSlope;
-  let y = -sightOffsetM * cosSlope;
-  let z = 0;
-
-  const cosPitch = Math.cos(launchPitchRad);
-  const sinPitch = Math.sin(launchPitchRad);
-  const cosYaw = Math.cos(launchYawRad);
-  const sinYaw = Math.sin(launchYawRad);
-
-  let vx = v0 * cosPitch * cosYaw;
-  let vy = v0 * sinPitch;
-  let vz = v0 * cosPitch * sinYaw;
+  let x = eyeToNockM * sinSlope;
+  let y = -eyeToNockM * cosSlope;
+  let vx = v0 * Math.cos(launchPitchRad);
+  let vy = v0 * Math.sin(launchPitchRad);
 
   const initX = x;
   const initY = y;
@@ -261,89 +343,61 @@ function simulateFlight(
 
   const dt = 0.004;
   let t = 0;
-  const maxTime = 6.0;
+  const maxTime = 5.5;
   const sampleInterval = recordPoints ? Math.max(1, Math.floor(targetDistM / 35)) : 99999;
 
   const points: TrajectoryPoint[] = [];
-  let maxApexAboveLosM = -sightOffsetM;
+  let maxApexAboveLosM = -eyeToNockM;
 
-  const pushPoint = (
-    ct: number,
-    cx: number,
-    cy: number,
-    cz: number,
-    cvx: number,
-    cvy: number,
-    cvz: number
-  ) => {
+  const pushPoint = (ct: number, cx: number, cy: number, cvx: number, cvy: number) => {
     const losDist = cx * cosSlope + cy * sinSlope;
     const losHeight = -cx * sinSlope + cy * cosSlope;
-    if (losHeight > maxApexAboveLosM) {
-      maxApexAboveLosM = losHeight;
-    }
+    if (losHeight > maxApexAboveLosM) maxApexAboveLosM = losHeight;
     if (!recordPoints) return;
 
-    // Straight tangent height if gravity did not act at this x
     const boreY = initY + (initVy / Math.max(0.1, initVx)) * (cx - initX);
-    const dropFromBore = Math.max(0, boreY - cy);
-
     points.push({
       t: ct,
       x: cx,
       y: cy,
-      z: cz,
       losDist,
       losHeight,
-      speed: Math.hypot(cvx, cvy, cvz),
-      dropFromBore,
+      speed: Math.hypot(cvx, cvy),
+      dropFromBore: Math.max(0, boreY - cy),
     });
   };
 
-  pushPoint(0, x, y, z, vx, vy, vz);
+  pushPoint(0, x, y, vx, vy);
 
-  const deriv = (cvx: number, cvy: number, cvz: number) => {
-    const rvx = cvx - wx;
-    const rvy = cvy;
-    const rvz = cvz - wz;
-    const vRel = Math.hypot(rvx, rvy, rvz);
-    // Crosswind acts slightly stronger laterally due to arrow weathercocking & vane side area
-    const ax = -dragK * vRel * rvx;
-    const ay = -GRAVITY - dragK * vRel * rvy;
-    const az = -dragK * 1.12 * vRel * rvz;
-    return { ax, ay, az };
+  const deriv = (cvx: number, cvy: number) => {
+    const v = Math.hypot(cvx, cvy);
+    return {
+      ax: -dragK * v * cvx,
+      ay: -GRAVITY - dragK * v * cvy,
+    };
   };
 
   let prevLosDist = x * cosSlope + y * sinSlope;
   let stepCount = 0;
 
   while (t < maxTime) {
-    const d1 = deriv(vx, vy, vz);
-    const k1vx = d1.ax;
-    const k1vy = d1.ay;
-    const k1vz = d1.az;
-
-    const vx2 = vx + 0.5 * dt * k1vx;
-    const vy2 = vy + 0.5 * dt * k1vy;
-    const vz2 = vz + 0.5 * dt * k1vz;
-    const d2 = deriv(vx2, vy2, vz2);
+    const d1 = deriv(vx, vy);
+    const vx2 = vx + 0.5 * dt * d1.ax;
+    const vy2 = vy + 0.5 * dt * d1.ay;
+    const d2 = deriv(vx2, vy2);
 
     const vx3 = vx + 0.5 * dt * d2.ax;
     const vy3 = vy + 0.5 * dt * d2.ay;
-    const vz3 = vz + 0.5 * dt * d2.az;
-    const d3 = deriv(vx3, vy3, vz3);
+    const d3 = deriv(vx3, vy3);
 
     const vx4 = vx + dt * d3.ax;
     const vy4 = vy + dt * d3.ay;
-    const vz4 = vz + dt * d3.az;
-    const d4 = deriv(vx4, vy4, vz4);
+    const d4 = deriv(vx4, vy4);
 
     const nx = x + (dt / 6) * (vx + 2 * vx2 + 2 * vx3 + vx4);
     const ny = y + (dt / 6) * (vy + 2 * vy2 + 2 * vy3 + vy4);
-    const nz = z + (dt / 6) * (vz + 2 * vz2 + 2 * vz3 + vz4);
-
-    const nvx = vx + (dt / 6) * (k1vx + 2 * d2.ax + 2 * d3.ax + d4.ax);
-    const nvy = vy + (dt / 6) * (k1vy + 2 * d2.ay + 2 * d3.ay + d4.ay);
-    const nvz = vz + (dt / 6) * (k1vz + 2 * d2.az + 2 * d3.az + d4.az);
+    const nvx = vx + (dt / 6) * (d1.ax + 2 * d2.ax + 2 * d3.ax + d4.ax);
+    const nvy = vy + (dt / 6) * (d1.ay + 2 * d2.ay + 2 * d3.ay + d4.ay);
     const nt = t + dt;
 
     const nextLosDist = nx * cosSlope + ny * sinSlope;
@@ -355,59 +409,44 @@ function simulateFlight(
           : 0;
       const fx = x + frac * (nx - x);
       const fy = y + frac * (ny - y);
-      const fz = z + frac * (nz - z);
       const fvx = vx + frac * (nvx - vx);
       const fvy = vy + frac * (nvy - vy);
-      const fvz = vz + frac * (nvz - vz);
       const ft = t + frac * dt;
 
-      pushPoint(ft, fx, fy, fz, fvx, fvy, fvz);
+      pushPoint(ft, fx, fy, fvx, fvy);
 
       const targetX = targetDistM * cosSlope;
       const targetY = targetDistM * sinSlope;
       const dx = fx - targetX;
       const dy = fy - targetY;
-      // Project onto target face "Up" vector (-sinSlope, cosSlope)
       const impactYCm = (-dx * sinSlope + dy * cosSlope) * 100;
-      const impactXCm = fz * 100;
-
       const boreY = initY + (initVy / Math.max(0.1, initVx)) * (fx - initX);
-      const totalGravityDropCm = Math.max(0, (boreY - fy) * 100);
 
       return {
         points,
-        impactXCm,
         impactYCm,
         flightTimeS: ft,
-        terminalSpeedMs: Math.hypot(fvx, fvy, fvz),
+        terminalSpeedMs: Math.hypot(fvx, fvy),
         maxApexAboveLosM,
-        totalGravityDropCm,
+        totalGravityDropCm: Math.max(0, (boreY - fy) * 100),
       };
     }
 
     x = nx;
     y = ny;
-    z = nz;
     vx = nvx;
     vy = nvy;
-    vz = nvz;
     t = nt;
     prevLosDist = nextLosDist;
     stepCount++;
 
     const losHeight = -x * sinSlope + y * cosSlope;
-    if (losHeight > maxApexAboveLosM) {
-      maxApexAboveLosM = losHeight;
-    }
+    if (losHeight > maxApexAboveLosM) maxApexAboveLosM = losHeight;
 
     if (recordPoints && stepCount % sampleInterval === 0) {
-      pushPoint(t, x, y, z, vx, vy, vz);
+      pushPoint(t, x, y, vx, vy);
     }
-
-    // Guard if arrow drops completely below ground without reaching distance
-    if (vx <= 0.5 || y < -120) {
-      break;
-    }
+    if (vx <= 0.5 || y < -120) break;
   }
 
   const targetX = targetDistM * cosSlope;
@@ -417,28 +456,27 @@ function simulateFlight(
 
   return {
     points,
-    impactXCm: z * 100,
     impactYCm,
     flightTimeS: t,
-    terminalSpeedMs: Math.hypot(vx, vy, vz),
+    terminalSpeedMs: Math.hypot(vx, vy),
     maxApexAboveLosM,
     totalGravityDropCm: Math.max(0, (boreY - y) * 100),
   };
 }
 
-/** Solve exact calm-weather sight elevation angle (rad) to hit dead center at zeroDistM on flat ground */
-export function solveZeroPinAngleRad(
+/** Solve exact launch pitch angle (rad) to hit bullseye (impactY = 0) at targetDistM and slopeRad */
+function solveHitPitchRad(
   v0: number,
   dragK: number,
-  sightOffsetM: number,
-  zeroDistM: number
+  eyeToNockM: number,
+  targetDistM: number,
+  slopeRad: number
 ): number {
-  let low = -0.05;
-  let high = 0.65; // ~37 degrees max
-
-  for (let i = 0; i < 26; i++) {
+  let low = slopeRad - 0.08;
+  let high = slopeRad + 0.78;
+  for (let i = 0; i < 24; i++) {
     const mid = 0.5 * (low + high);
-    const res = simulateFlight(v0, dragK, sightOffsetM, zeroDistM, 0, mid, 0, 0, 0, false);
+    const res = simulateCalmFlight(v0, dragK, eyeToNockM, targetDistM, slopeRad, mid, false);
     if (res.impactYCm < 0) {
       low = mid;
     } else {
@@ -448,289 +486,461 @@ export function solveZeroPinAngleRad(
   return 0.5 * (low + high);
 }
 
-/** Simulate a shot when the archer places their sight pin at custom (aimXCm, aimYCm) on the target face */
-export function simulateCustomAim(
-  params: BallisticParams,
-  zeroPinAngleRad: number,
-  dragFactorK: number,
-  aimXCm: number,
-  aimYCm: number,
-  recordPoints = false
-): { impact: TargetCoordinate; sim: SimRunResult } {
-  const sightOffsetM = params.sightOffsetCm / 100;
-  const slopeRad = (params.slopeDeg * Math.PI) / 180;
-  const { wx, wz } = decomposeWind(params.windSpeedMs, params.windAngleDeg);
-
-  const deltaPitch = Math.atan2(aimYCm / 100, params.targetDistanceM);
-  const deltaYaw = Math.atan2(aimXCm / 100, params.targetDistanceM);
-
-  const sim = simulateFlight(
-    params.initialSpeedMs,
-    dragFactorK,
-    sightOffsetM,
-    params.targetDistanceM,
-    slopeRad,
-    slopeRad + zeroPinAngleRad + deltaPitch,
-    deltaYaw,
-    wx,
-    wz,
-    recordPoints
-  );
-
-  return {
-    impact: evaluateTargetCoord(sim.impactXCm, sim.impactYCm, params.targetFaceCm),
-    sim,
-  };
+/**
+ * Given arrow launch pitch angle (rad) relative to world horizontal,
+ * compute where the Eye -> Arrow Tip ray intersects the target plane (cm, negative = below bullseye).
+ */
+function computeTipAimYCm(
+  launchPitchRad: number,
+  slopeRad: number,
+  eyeToNockM: number,
+  arrowLengthM: number,
+  targetDistM: number
+): number {
+  // Work in LOS-aligned frame where LOS is horizontal, eye is (0,0), nock is (0, -h)
+  const relPitch = launchPitchRad - slopeRad;
+  const tipX = arrowLengthM * Math.cos(relPitch);
+  const tipY = -eyeToNockM + arrowLengthM * Math.sin(relPitch);
+  const sightAngleRelLos = Math.atan2(tipY, Math.max(0.05, tipX));
+  return targetDistM * Math.tan(sightAngleRelLos) * 100;
 }
 
-/** Main solver: computes full trajectories, impact, hold-off aim point, and micrometer sight adjustment */
-export function solveBallistics(params: BallisticParams): BallisticSolution {
-  const { airDensity, dragFactorK } = computeArrowDragK(params);
-  const sightOffsetM = params.sightOffsetCm / 100;
-  const slopeRad = (params.slopeDeg * Math.PI) / 180;
-  const { wx, wz } = decomposeWind(params.windSpeedMs, params.windAngleDeg);
+/**
+ * Inverse geometry: Given desired arrow tip aim position aimYCm on the target plane,
+ * compute the exact world launch pitch angle (rad) of the arrow shaft.
+ */
+function computeLaunchPitchForTipAimRad(
+  aimYCm: number,
+  slopeRad: number,
+  eyeToNockM: number,
+  arrowLengthM: number,
+  targetDistM: number
+): number {
+  const sightAngleRelLos = Math.atan2(aimYCm / 100, targetDistM);
+  const ratio = Math.max(-0.98, Math.min(0.98, (eyeToNockM * Math.cos(sightAngleRelLos)) / arrowLengthM));
+  const relPitch = sightAngleRelLos + Math.asin(ratio);
+  return slopeRad + relPitch;
+}
 
-  // 1. Solve calm-weather flat-ground sight zero angle
-  const zeroPinAngleRad = solveZeroPinAngleRad(
-    params.initialSpeedMs,
-    dragFactorK,
-    sightOffsetM,
-    params.zeroDistanceM
+/**
+ * Solve exact Point-On (归零) distance where aiming arrow tip directly at bullseye hits bullseye.
+ * Physically: launch at pitch = slope + asin(h / L) and find where trajectory descends back through LOS (losHeight = 0).
+ */
+export function solvePointOnDistanceM(
+  v0: number,
+  dragK: number,
+  eyeToNockM: number,
+  arrowLengthM: number,
+  slopeRad: number
+): number | null {
+  const ratio = Math.min(0.95, Math.max(0.001, eyeToNockM / arrowLengthM));
+  const poPitchRad = slopeRad + Math.asin(ratio);
+
+  const cosSlope = Math.cos(slopeRad);
+  const sinSlope = Math.sin(slopeRad);
+
+  let x = eyeToNockM * sinSlope;
+  let y = -eyeToNockM * cosSlope;
+  let vx = v0 * Math.cos(poPitchRad);
+  let vy = v0 * Math.sin(poPitchRad);
+
+  const dt = 0.004;
+  let t = 0;
+  let prevLosH = -x * sinSlope + y * cosSlope;
+  let prevLosD = x * cosSlope + y * sinSlope;
+  let passedTip = false;
+
+  const deriv = (cvx: number, cvy: number) => {
+    const v = Math.hypot(cvx, cvy);
+    return { ax: -dragK * v * cvx, ay: -GRAVITY - dragK * v * cvy };
+  };
+
+  while (t < 6.0) {
+    const d1 = deriv(vx, vy);
+    const vx2 = vx + 0.5 * dt * d1.ax;
+    const vy2 = vy + 0.5 * dt * d1.ay;
+    const d2 = deriv(vx2, vy2);
+    const vx3 = vx + 0.5 * dt * d2.ax;
+    const vy3 = vy + 0.5 * dt * d2.ay;
+    const d3 = deriv(vx3, vy3);
+    const vx4 = vx + dt * d3.ax;
+    const vy4 = vy + dt * d3.ay;
+    const d4 = deriv(vx4, vy4);
+
+    x += (dt / 6) * (vx + 2 * vx2 + 2 * vx3 + vx4);
+    y += (dt / 6) * (vy + 2 * vy2 + 2 * vy3 + vy4);
+    vx += (dt / 6) * (d1.ax + 2 * d2.ax + 2 * d3.ax + d4.ax);
+    vy += (dt / 6) * (d1.ay + 2 * d2.ay + 2 * d3.ay + d4.ay);
+    t += dt;
+
+    const losD = x * cosSlope + y * sinSlope;
+    const losH = -x * sinSlope + y * cosSlope;
+
+    if (losD > Math.max(2.0, arrowLengthM * 2) && losH > 0) {
+      passedTip = true;
+    }
+
+    if (passedTip && prevLosH >= 0 && losH <= 0) {
+      const frac = prevLosH / Math.max(1e-9, prevLosH - losH);
+      const poDist = prevLosD + frac * (losD - prevLosD);
+      return poDist <= 120 ? poDist : null;
+    }
+
+    if (losD > 125 || vx <= 0.5) break;
+    prevLosH = losH;
+    prevLosD = losD;
+  }
+
+  return null;
+}
+
+/** Helper to evaluate vertical gap aimYCm at any distance for given physical scalars */
+function evaluateGapAtDistance(
+  v0: number,
+  dragK: number,
+  eyeToNockM: number,
+  arrowLengthM: number,
+  distanceM: number,
+  slopeRad: number
+): number {
+  const pitch = solveHitPitchRad(v0, dragK, eyeToNockM, distanceM, slopeRad);
+  return computeTipAimYCm(pitch, slopeRad, eyeToNockM, arrowLengthM, distanceM);
+}
+
+/** Main Gap Shooting solver */
+export function solveGapBallistics(params: GapBallisticParams): GapBallisticSolution {
+  const foc = computeArrowFoc(params);
+  const effectiveSpeedMs = computeEffectiveSpeedMs(params);
+  const { airDensity, dragFactorK } = computeArrowDragK(
+    foc.totalMassGrains,
+    params.shaftDiameterMm,
+    params.fletching,
+    params.altitudeM,
+    params.temperatureC
   );
 
-  // 2. Calm reference at current distance & slope (zero wind)
-  const calmSim = simulateFlight(
-    params.initialSpeedMs,
+  const eyeToNockM = params.eyeToNockCm / 100;
+  const arrowLengthM = params.arrowLengthCm / 100;
+  const slopeRad = (params.slopeDeg * Math.PI) / 180;
+
+  // 1. Solve exact launch pitch to hit bullseye at current targetDistanceM
+  const hitPitchRad = solveHitPitchRad(
+    effectiveSpeedMs,
     dragFactorK,
-    sightOffsetM,
+    eyeToNockM,
+    params.targetDistanceM,
+    slopeRad
+  );
+
+  const hitSim = simulateCalmFlight(
+    effectiveSpeedMs,
+    dragFactorK,
+    eyeToNockM,
     params.targetDistanceM,
     slopeRad,
-    slopeRad + zeroPinAngleRad,
-    0,
-    0,
-    0,
+    hitPitchRad,
     true
   );
 
-  // Also flat-ground calm impact at current distance to isolate slope effect
-  const flatCalmSim = simulateFlight(
-    params.initialSpeedMs,
+  const aimYCm = computeTipAimYCm(
+    hitPitchRad,
+    slopeRad,
+    eyeToNockM,
+    arrowLengthM,
+    params.targetDistanceM
+  );
+
+  // 2. Simulate what happens if archer places arrow tip dead-center on bullseye (aimYCm = 0)
+  const poPitchRad = computeLaunchPitchForTipAimRad(
+    0,
+    slopeRad,
+    eyeToNockM,
+    arrowLengthM,
+    params.targetDistanceM
+  );
+  const poSim = simulateCalmFlight(
+    effectiveSpeedMs,
     dragFactorK,
-    sightOffsetM,
+    eyeToNockM,
     params.targetDistanceM,
-    0,
-    zeroPinAngleRad,
-    0,
-    0,
-    0,
+    slopeRad,
+    poPitchRad,
+    true
+  );
+
+  // 3. Exact Point-On distance (归零距离)
+  const pointOnDistanceM = solvePointOnDistanceM(
+    effectiveSpeedMs,
+    dragFactorK,
+    eyeToNockM,
+    arrowLengthM,
+    slopeRad
+  );
+
+  // 4. Reference 18m / 30m gaps & max gap peak scan (5m..60m)
+  const gapAt18mCm = evaluateGapAtDistance(
+    effectiveSpeedMs,
+    dragFactorK,
+    eyeToNockM,
+    arrowLengthM,
+    18,
+    slopeRad
+  );
+  const gapAt30mCm = evaluateGapAtDistance(
+    effectiveSpeedMs,
+    dragFactorK,
+    eyeToNockM,
+    arrowLengthM,
+    30,
+    slopeRad
+  );
+
+  let maxGapBelowCm = 0;
+  let maxGapDistanceM = 18;
+  const scanLimit = pointOnDistanceM ? Math.min(70, Math.ceil(pointOnDistanceM)) : 65;
+  for (let d = 6; d <= scanLimit; d += 2) {
+    const y = evaluateGapAtDistance(
+      effectiveSpeedMs,
+      dragFactorK,
+      eyeToNockM,
+      arrowLengthM,
+      d,
+      slopeRad
+    );
+    if (-y > maxGapBelowCm) {
+      maxGapBelowCm = -y;
+      maxGapDistanceM = d;
+    }
+  }
+
+  const massKg = foc.totalMassGrains * GRAINS_TO_KG;
+  const kineticEnergyJ = 0.5 * massKg * hitSim.terminalSpeedMs * hitSim.terminalSpeedMs;
+  const momentumNs = massKg * hitSim.terminalSpeedMs;
+
+  return {
+    effectiveSpeedMs,
+    effectiveSpeedFps: effectiveSpeedMs * MPS_TO_FPS,
+    foc,
+    airDensity,
+    dragFactorK,
+    tipSightAngleDeg: (Math.atan2(eyeToNockM, arrowLengthM) * 180) / Math.PI,
+    launchPitchDeg: (hitPitchRad * 180) / Math.PI,
+    aimYCm,
+    aimHeightAboveGroundCm: params.targetCenterHeightCm + aimYCm,
+    pointOnDistanceM,
+    maxGapDistanceM,
+    maxGapBelowCm,
+    gapAt18mCm,
+    gapAt30mCm,
+    bullseyeAimImpactYCm: poSim.impactYCm,
+    hitBullseyeTrajectory: hitSim.points,
+    pointOnSightTrajectory: poSim.points,
+    flightTimeS: hitSim.flightTimeS,
+    terminalSpeedMs: hitSim.terminalSpeedMs,
+    kineticEnergyJ,
+    momentumNs,
+    maxApexAboveLosM: hitSim.maxApexAboveLosM,
+    totalGravityDropCm: hitSim.totalGravityDropCm,
+  };
+}
+
+/** Simulate real-time impact height (cm) when user drags arrow tip to custom aimYCm on target stand */
+export function simulateGapCustomAim(
+  params: GapBallisticParams,
+  aimYCm: number
+): { impactYCm: number; flightTimeS: number } {
+  const foc = computeArrowFoc(params);
+  const v0 = computeEffectiveSpeedMs(params);
+  const { dragFactorK } = computeArrowDragK(
+    foc.totalMassGrains,
+    params.shaftDiameterMm,
+    params.fletching,
+    params.altitudeM,
+    params.temperatureC
+  );
+  const eyeToNockM = params.eyeToNockCm / 100;
+  const arrowLengthM = params.arrowLengthCm / 100;
+  const slopeRad = (params.slopeDeg * Math.PI) / 180;
+
+  const pitchRad = computeLaunchPitchForTipAimRad(
+    aimYCm,
+    slopeRad,
+    eyeToNockM,
+    arrowLengthM,
+    params.targetDistanceM
+  );
+
+  const sim = simulateCalmFlight(
+    v0,
+    dragFactorK,
+    eyeToNockM,
+    params.targetDistanceM,
+    slopeRad,
+    pitchRad,
     false
   );
 
-  // 3. Actual wind-affected shot when aiming straight at target center (0, 0)
-  const windSim = simulateFlight(
-    params.initialSpeedMs,
-    dragFactorK,
-    sightOffsetM,
-    params.targetDistanceM,
-    slopeRad,
-    slopeRad + zeroPinAngleRad,
-    0,
-    wx,
-    wz,
-    true
-  );
-
-  const centerAimImpact = evaluateTargetCoord(
-    windSim.impactXCm,
-    windSim.impactYCm,
-    params.targetFaceCm
-  );
-
-  // 4. Iteratively solve exact Hold-Off aim point (aimXCm, aimYCm) to land at (0, 0)
-  let aimXCm = -windSim.impactXCm;
-  let aimYCm = -windSim.impactYCm;
-
-  for (let iter = 0; iter < 5; iter++) {
-    const trial = simulateCustomAim(params, zeroPinAngleRad, dragFactorK, aimXCm, aimYCm, false);
-    const errX = trial.sim.impactXCm;
-    const errY = trial.sim.impactYCm;
-    if (Math.hypot(errX, errY) < 0.02) break;
-    aimXCm -= errX;
-    aimYCm -= errY;
-  }
-
-  const compensatedRun = simulateCustomAim(
-    params,
-    zeroPinAngleRad,
-    dragFactorK,
-    aimXCm,
-    aimYCm,
-    true
-  );
-
-  const recommendedAimPoint = evaluateTargetCoord(aimXCm, aimYCm, params.targetFaceCm);
-
-  // 5. Sight micrometer adjustment ("Follow the Arrow": move pin toward the miss)
-  // deltaSight (mm) = impactOffset (mm) * (eyeToSightM / targetDistM)
-  const scaleRatio = (params.eyeToSightCm / 100) / Math.max(1, params.targetDistanceM);
-  const horizontalMm = windSim.impactXCm * 10 * scaleRatio;
-  const verticalMm = windSim.impactYCm * 10 * scaleRatio;
-
-  const massKg = params.arrowMassGrains * GRAINS_TO_KG;
-  const kineticEnergyJ = 0.5 * massKg * windSim.terminalSpeedMs * windSim.terminalSpeedMs;
-  const momentumNs = massKg * windSim.terminalSpeedMs;
-
-  return {
-    zeroPinAngleDeg: (zeroPinAngleRad * 180) / Math.PI,
-    launchPitchDeg: ((slopeRad + zeroPinAngleRad) * 180) / Math.PI,
-    airDensity,
-    dragFactorK,
-    crosswindMs: wz,
-    headTailwindMs: wx,
-    calmTrajectory: calmSim.points,
-    windTrajectory: windSim.points,
-    compensatedTrajectory: compensatedRun.sim.points,
-    centerAimImpact,
-    recommendedAimPoint,
-    sightAdjustment: {
-      horizontalMm,
-      verticalMm,
-      horizontalClicks: Math.round(horizontalMm * 10),
-      verticalClicks: Math.round(verticalMm * 10),
-    },
-    flightTimeS: windSim.flightTimeS,
-    terminalSpeedMs: windSim.terminalSpeedMs,
-    kineticEnergyJ,
-    momentumNs,
-    maxApexAboveLosM: windSim.maxApexAboveLosM,
-    totalGravityDropCm: windSim.totalGravityDropCm,
-    windVerticalShiftCm: windSim.impactYCm - calmSim.impactYCm,
-    slopeVerticalShiftCm: calmSim.impactYCm - flatCalmSim.impactYCm,
-  };
+  return { impactYCm: sim.impactYCm, flightTimeS: sim.flightTimeS };
 }
 
-/** Generate a complete multi-distance Sight Tape & Wind Drift Table */
-export function generateSightTape(
-  params: BallisticParams,
-  distances: number[] = [10, 18, 20, 30, 40, 50, 60, 70, 80, 90]
-): SightTapeRow[] {
-  const { dragFactorK } = computeArrowDragK(params);
-  const sightOffsetM = params.sightOffsetCm / 100;
-  const { wx, wz } = decomposeWind(params.windSpeedMs, params.windAngleDeg);
-
-  // Reference sight pin angle at 18m (indoor baseline) for relative sight tape mm scale
-  const refAngle18 = solveZeroPinAngleRad(params.initialSpeedMs, dragFactorK, sightOffsetM, 18);
-  const currentZeroAngle = solveZeroPinAngleRad(
-    params.initialSpeedMs,
-    dragFactorK,
-    sightOffsetM,
-    params.zeroDistanceM
+/**
+ * Reverse-calibrate exact eye-to-nock vertical height (cm) from an observed gap on the range.
+ * observedGapBelowCm: positive number for below bullseye (e.g. 120 cm = 1.2m below bullseye).
+ */
+export function solveEyeToNockFromObservedGap(
+  params: GapBallisticParams,
+  observedDistanceM: number,
+  observedGapBelowCm: number
+): number {
+  const foc = computeArrowFoc(params);
+  const v0 = computeEffectiveSpeedMs(params);
+  const { dragFactorK } = computeArrowDragK(
+    foc.totalMassGrains,
+    params.shaftDiameterMm,
+    params.fletching,
+    params.altitudeM,
+    params.temperatureC
   );
-  const ringWidthCm = params.targetFaceCm / 20;
+  const arrowLengthM = params.arrowLengthCm / 100;
+  const slopeRad = (params.slopeDeg * Math.PI) / 180;
+  const targetAimYCm = -observedGapBelowCm;
 
-  return distances.map((d) => {
-    const exactZeroRad = solveZeroPinAngleRad(params.initialSpeedMs, dragFactorK, sightOffsetM, d);
-    // Relative sight scale downward from 18m mark (mm on sight bar)
-    const sightScaleMm = (Math.tan(exactZeroRad) - Math.tan(refAngle18)) * params.eyeToSightCm * 10;
+  // Higher eyeToNockM => more negative aimYCm (larger downward gap)
+  let lowH = 0.025;
+  let highH = 0.24;
+  for (let i = 0; i < 24; i++) {
+    const midH = 0.5 * (lowH + highH);
+    const y = evaluateGapAtDistance(v0, dragFactorK, midH, arrowLengthM, observedDistanceM, slopeRad);
+    if (y > targetAimYCm) {
+      // Gap too small => need larger eye-to-nock height
+      lowH = midH;
+    } else {
+      highH = midH;
+    }
+  }
+  return Number((((lowH + highH) * 0.5) * 100).toFixed(1));
+}
 
-    // Flight when zeroed specifically for distance d, under current wind
-    const windAtD = simulateFlight(
-      params.initialSpeedMs,
-      dragFactorK,
-      sightOffsetM,
-      d,
-      0,
-      exactZeroRad,
-      0,
-      wx,
-      wz,
-      false
+/** Generate multi-weight Gap curves (5m–65m) and Point-On / 18m / 30m comparison metrics */
+export function generateWeightComparison(
+  params: GapBallisticParams,
+  presetPointWeights: number[] = [100, 150, 200, 250]
+): WeightComparisonSeries[] {
+  const weightSet = new Set<number>(presetPointWeights);
+  weightSet.add(params.pointWeightGrains);
+  const sortedWeights = Array.from(weightSet).sort((a, b) => a - b);
+
+  const eyeToNockM = params.eyeToNockCm / 100;
+  const arrowLengthM = params.arrowLengthCm / 100;
+  const slopeRad = (params.slopeDeg * Math.PI) / 180;
+
+  const sampleDistances: number[] = [];
+  for (let d = 5; d <= 65; d += 2.5) {
+    sampleDistances.push(d);
+  }
+
+  return sortedWeights.map((pw) => {
+    const variantParams: GapBallisticParams = {
+      ...params,
+      pointWeightGrains: pw,
+      autoSpeedFromEnergy: true,
+    };
+    const foc = computeArrowFoc(variantParams);
+    const speedMs =
+      pw === params.pointWeightGrains
+        ? computeEffectiveSpeedMs(params)
+        : computeTheoreticalBowSpeedMs(params, foc.totalMassGrains) * params.speedCalibrationFactor;
+
+    const { dragFactorK } = computeArrowDragK(
+      foc.totalMassGrains,
+      params.shaftDiameterMm,
+      params.fletching,
+      params.altitudeM,
+      params.temperatureC
     );
 
-    // Drop below current zeroed sight pin at distance d (if archer does not re-dial)
-    const unadjustedAtD = simulateFlight(
-      params.initialSpeedMs,
+    const curve = sampleDistances.map((d) => ({
+      distanceM: d,
+      aimYCm: evaluateGapAtDistance(speedMs, dragFactorK, eyeToNockM, arrowLengthM, d, slopeRad),
+    }));
+
+    const gap18mCm = evaluateGapAtDistance(speedMs, dragFactorK, eyeToNockM, arrowLengthM, 18, slopeRad);
+    const gap30mCm = evaluateGapAtDistance(speedMs, dragFactorK, eyeToNockM, arrowLengthM, 30, slopeRad);
+    const pointOnDistanceM = solvePointOnDistanceM(
+      speedMs,
       dragFactorK,
-      sightOffsetM,
-      d,
-      0,
-      currentZeroAngle,
-      0,
-      0,
-      0,
-      false
+      eyeToNockM,
+      arrowLengthM,
+      slopeRad
     );
 
-    const scoreAtD = evaluateTargetCoord(windAtD.impactXCm, windAtD.impactYCm, params.targetFaceCm);
+    let maxGapBelowCm = 0;
+    let maxGapDistM = 18;
+    for (const pt of curve) {
+      if (-pt.aimYCm > maxGapBelowCm) {
+        maxGapBelowCm = -pt.aimYCm;
+        maxGapDistM = pt.distanceM;
+      }
+    }
 
     return {
-      distanceM: d,
-      flightTimeS: windAtD.flightTimeS,
-      terminalSpeedMs: windAtD.terminalSpeedMs,
-      speedRetentionPct: (windAtD.terminalSpeedMs / params.initialSpeedMs) * 100,
-      dropBelowZeroLineCm: unadjustedAtD.impactYCm,
-      sightScaleMm,
-      windDriftCm: windAtD.impactXCm,
-      windDriftRings: Math.abs(windAtD.impactXCm) / ringWidthCm,
-      uncompensatedScore: scoreAtD.scoreLabel,
+      pointWeightGrains: pw,
+      isCurrent: pw === params.pointWeightGrains,
+      totalMassGrains: foc.totalMassGrains,
+      speedMs,
+      speedFps: speedMs * MPS_TO_FPS,
+      focPct: foc.focPct,
+      focStatus: foc.statusLabel,
+      gap18mCm,
+      gap30mCm,
+      maxGapBelowCm,
+      maxGapDistM,
+      pointOnDistanceM,
+      curve,
     };
   });
 }
 
-/** Return Chinese Beaufort scale label for wind speed (m/s) */
-export function getBeaufortLabel(windSpeedMs: number): string {
-  if (windSpeedMs < 0.3) return '0级 无风';
-  if (windSpeedMs < 1.6) return '1级 软风';
-  if (windSpeedMs < 3.4) return '2级 轻风';
-  if (windSpeedMs < 5.5) return '3级 微风';
-  if (windSpeedMs < 8.0) return '4级 和风';
-  if (windSpeedMs < 10.8) return '5级 清风';
-  if (windSpeedMs < 13.9) return '6级 强风';
-  return '7级 疾风';
-}
+/** Generate full-distance Gap Range Card (10m–60m) */
+export function generateGapRangeCard(
+  params: GapBallisticParams,
+  solution: GapBallisticSolution,
+  distances: number[] = [10, 15, 18, 20, 25, 30, 35, 40, 45, 50, 60]
+): GapRangeCardRow[] {
+  const v0 = solution.effectiveSpeedMs;
+  const dragK = solution.dragFactorK;
+  const eyeToNockM = params.eyeToNockCm / 100;
+  const arrowLengthM = params.arrowLengthCm / 100;
+  const slopeRad = (params.slopeDeg * Math.PI) / 180;
 
-/** Convert wind angle (0-360) to clock direction and readable Chinese description */
-export function getWindDirectionLabel(angleDeg: number): {
-  clockText: string;
-  typeText: string;
-} {
-  const norm = ((angleDeg % 360) + 360) % 360;
-  const hourRaw = Math.round(norm / 30) % 12;
-  const hour = hourRaw === 0 ? 12 : hourRaw;
+  return distances.map((d) => {
+    const hitPitch = solveHitPitchRad(v0, dragK, eyeToNockM, d, slopeRad);
+    const hitSim = simulateCalmFlight(v0, dragK, eyeToNockM, d, slopeRad, hitPitch, false);
+    const aimYCm = computeTipAimYCm(hitPitch, slopeRad, eyeToNockM, arrowLengthM, d);
 
-  let typeText = '斜侧风';
-  if (norm <= 15 || norm >= 345) typeText = '正逆风';
-  else if (norm >= 165 && norm <= 195) typeText = '正顺风';
-  else if (norm >= 75 && norm <= 105) typeText = '右横风';
-  else if (norm >= 255 && norm <= 285) typeText = '左横风';
-  else if (norm > 15 && norm < 75) typeText = '右前逆风';
-  else if (norm > 105 && norm < 165) typeText = '右后顺风';
-  else if (norm > 195 && norm < 255) typeText = '左后顺风';
-  else typeText = '左前逆风';
+    const poPitch = computeLaunchPitchForTipAimRad(0, slopeRad, eyeToNockM, arrowLengthM, d);
+    const poSim = simulateCalmFlight(v0, dragK, eyeToNockM, d, slopeRad, poPitch, false);
 
-  return {
-    clockText: `${hour}点钟`,
-    typeText,
-  };
-}
+    let note = '低瞄（靶心下方）';
+    if (Math.abs(aimYCm) <= 10) {
+      note = '接近实瞄归零';
+    } else if (aimYCm > 10) {
+      note = '高瞄（超过归零距）';
+    } else if (Math.abs(d - solution.maxGapDistanceM) <= 3) {
+      note = '最大差距峰顶区';
+    }
 
-export interface AcousticSpeedResult {
-  /** Speed of sound in air at current temperature (m/s) */
-  speedOfSoundMs: number;
-  /** Sound travel time bias (t_impact_sound - t_release_sound) in seconds */
-  soundDelayBiasS: number;
-  /** True arrow aerodynamic flight time after removing sound propagation delay (s) */
-  trueFlightTimeS: number;
-  /** Straight-line average speed D / t_flight (m/s) */
-  averageSpeedMs: number;
-  /** Inverted launch (muzzle) speed compensating for air drag & wind (m/s) */
-  initialSpeedMs: number;
-  /** Inverted launch speed in FPS */
-  initialSpeedFps: number;
-  /** Whether the measured interval produces a physically plausible bow speed */
-  isValid: boolean;
-  /** Diagnostic note if out of expected archery range */
-  warning?: string;
+    return {
+      distanceM: d,
+      flightTimeS: hitSim.flightTimeS,
+      terminalSpeedMs: hitSim.terminalSpeedMs,
+      speedRetentionPct: (hitSim.terminalSpeedMs / v0) * 100,
+      aimYCm,
+      aimHeightAboveGroundCm: params.targetCenterHeightCm + aimYCm,
+      bullseyeAimImpactYCm: poSim.impactYCm,
+      note,
+    };
+  });
 }
 
 /** Speed of sound in dry air (m/s) as a function of Celsius temperature */
@@ -738,22 +948,15 @@ export function computeSpeedOfSound(temperatureC: number): number {
   return 331.3 + 0.606 * temperatureC;
 }
 
-/**
- * Invert measured audio time interval (t_impact_heard - t_release_heard) into true initial arrow speed.
- * Accounts for:
- *  1. Microphone placement along the range (sound propagation delay)
- *  2. Aerodynamic drag deceleration over the test distance via RK4 bisection
- */
+/** Invert calm-air acoustic time-of-flight into true initial arrow speed via RK4 bisection */
 export function solveAcousticSpeed(
-  params: BallisticParams,
+  params: GapBallisticParams,
   testDistanceM: number,
   micDistanceFromArcherM: number,
   measuredDeltaTS: number
 ): AcousticSpeedResult {
   const speedOfSoundMs = computeSpeedOfSound(params.temperatureC);
   const clampedMic = Math.max(0, Math.min(testDistanceM, micDistanceFromArcherM));
-  // Release sound travels d_mic; impact sound travels (D - d_mic).
-  // Measured deltaT = t_flight + (D - d_mic)/c - d_mic/c = t_flight + (D - 2*d_mic)/c
   const soundDelayBiasS = (testDistanceM - 2 * clampedMic) / speedOfSoundMs;
   const trueFlightTimeS = measuredDeltaTS - soundDelayBiasS;
 
@@ -787,30 +990,23 @@ export function solveAcousticSpeed(
     };
   }
 
-  // Invert RK4 aerodynamic flight time to find true launch speed v0
-  const { dragFactorK } = computeArrowDragK(params);
-  const sightOffsetM = params.sightOffsetCm / 100;
-  const { wx, wz } = decomposeWind(params.windSpeedMs, params.windAngleDeg);
+  const totalMass = getTotalArrowMassGrains(params);
+  const { dragFactorK } = computeArrowDragK(
+    totalMass,
+    params.shaftDiameterMm,
+    params.fletching,
+    params.altitudeM,
+    params.temperatureC
+  );
+  const eyeToNockM = params.eyeToNockCm / 100;
 
   let lowV = Math.max(20, averageSpeedMs * 0.85);
   let highV = Math.min(145, averageSpeedMs * 1.35 + 10);
 
   for (let i = 0; i < 22; i++) {
     const midV = 0.5 * (lowV + highV);
-    const zeroRad = solveZeroPinAngleRad(midV, dragFactorK, sightOffsetM, testDistanceM);
-    const sim = simulateFlight(
-      midV,
-      dragFactorK,
-      sightOffsetM,
-      testDistanceM,
-      0,
-      zeroRad,
-      0,
-      wx,
-      wz,
-      false
-    );
-    // Higher initial speed => shorter flight time
+    const pitch = solveHitPitchRad(midV, dragFactorK, eyeToNockM, testDistanceM, 0);
+    const sim = simulateCalmFlight(midV, dragFactorK, eyeToNockM, testDistanceM, 0, pitch, false);
     if (sim.flightTimeS > trueFlightTimeS) {
       lowV = midV;
     } else {
@@ -830,10 +1026,7 @@ export function solveAcousticSpeed(
   };
 }
 
-/**
- * Automatically locate the release (T1) and impact (T2) acoustic transients in a recorded PCM buffer.
- * Searches for a high-energy onset pair separated within [minDeltaS, maxDeltaS].
- */
+/** Auto-detect release (T1) and impact (T2) acoustic peaks in a recorded PCM buffer */
 export function detectShotPeaks(
   samples: Float32Array,
   sampleRate: number,
@@ -845,7 +1038,6 @@ export function detectShotPeaks(
     return { t1Sec: 0, t2Sec: Math.min(0.3, durationS), foundPair: false };
   }
 
-  // Compute 2ms RMS energy envelope
   const binMs = 2;
   const binSamples = Math.max(1, Math.floor((sampleRate * binMs) / 1000));
   const numBins = Math.floor(samples.length / binSamples);
@@ -876,9 +1068,8 @@ export function detectShotPeaks(
     };
   }
 
-  // Onset strength = positive jump in energy over local trailing floor
   const onset = new Float32Array(numBins);
-  const lookback = 8; // 16ms
+  const lookback = 8;
   for (let b = 0; b < numBins; b++) {
     let floor = avgEnv * 0.5;
     if (b >= lookback) {
@@ -889,7 +1080,6 @@ export function detectShotPeaks(
     onset[b] = Math.max(0, env[b] - floor * 1.15);
   }
 
-  // Collect candidate local peaks separated by at least 45ms
   const refractoryBins = Math.ceil(45 / binMs);
   const threshold = Math.max(avgEnv * 1.8, maxEnv * 0.14);
   const candidates: Array<{ bin: number; score: number }> = [];
@@ -908,7 +1098,6 @@ export function detectShotPeaks(
     }
   }
 
-  // Score candidate pairs (i, j) within valid physical delta window
   let bestScore = -1;
   let bestI = -1;
   let bestJ = -1;
@@ -927,7 +1116,6 @@ export function detectShotPeaks(
     }
   }
 
-  // Refine each peak back to its sharp rising edge (25% of peak RMS within preceding 12ms)
   const refineOnsetSec = (peakBin: number) => {
     const peakVal = env[peakBin];
     let edgeBin = peakBin;
@@ -949,7 +1137,6 @@ export function detectShotPeaks(
     };
   }
 
-  // Fallback: place T1 at strongest onset and T2 at nominal expected midpoint
   let strongestBin = 0;
   for (let b = 1; b < numBins; b++) {
     if (onset[b] > onset[strongestBin]) strongestBin = b;
@@ -962,4 +1149,3 @@ export function detectShotPeaks(
     foundPair: false,
   };
 }
-

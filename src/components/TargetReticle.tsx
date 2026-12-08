@@ -1,15 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Crosshair, RotateCcw } from 'lucide-react';
 import {
-  BallisticParams,
-  BallisticSolution,
-  simulateCustomAim,
-  TargetCoordinate,
+  GapBallisticParams,
+  GapBallisticSolution,
+  simulateGapCustomAim,
 } from '../lib/ballistics';
 
 interface TargetReticleProps {
-  params: BallisticParams;
-  solution: BallisticSolution;
+  params: GapBallisticParams;
+  solution: GapBallisticSolution;
   simProgress: number;
 }
 
@@ -32,93 +31,121 @@ export const TargetReticle: React.FC<TargetReticleProps> = ({
   simProgress,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [zoomMode, setZoomMode] = useState<'full' | 'gold'>('full');
-  const [customAim, setCustomAim] = useState<{ xCm: number; yCm: number } | null>(null);
+  const [viewMode, setViewMode] = useState<'stand' | 'face' | 'gold'>('stand');
+  const [customAimYCm, setCustomAimYCm] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
 
   const faceRadiusCm = params.targetFaceCm / 2;
-  // Visible radius in cm: full target shows 115% of face radius; gold zoom shows 55% (rings 6-10)
-  const viewHalfSpanCm = zoomMode === 'full' ? faceRadiusCm * 1.18 : faceRadiusCm * 0.54;
-  const viewSize = 340;
-  const center = viewSize / 2;
-  const pxPerCm = (viewSize * 0.46) / viewHalfSpanCm;
+  const buttHalfCm = Math.max(faceRadiusCm + 12, 56);
+  const groundYCm = -params.targetCenterHeightCm;
 
-  const toSvgX = (xCm: number) => center + xCm * pxPerCm;
-  const toSvgY = (yCm: number) => center - yCm * pxPerCm;
+  // Dynamic vertical domain for each view mode (cm relative to bullseye y = 0)
+  const { yTopCm, yBottomCm, centerX, svgW, svgH, pxPerCm } = useMemo(() => {
+    const w = 340;
+    const h = 420;
+    if (viewMode === 'stand') {
+      const neededLow = Math.min(groundYCm - 24, solution.aimYCm - 24, -155);
+      const neededHigh = Math.max(faceRadiusCm + 28, solution.aimYCm + 28, 72);
+      const spanCm = neededHigh - neededLow;
+      const scale = (h - 28) / spanCm;
+      return {
+        yTopCm: neededHigh,
+        yBottomCm: neededLow,
+        centerX: 192,
+        svgW: w,
+        svgH: h,
+        pxPerCm: scale,
+      };
+    }
 
-  const customResult = useMemo<{ impact: TargetCoordinate } | null>(() => {
-    if (!customAim) return null;
-    const zeroRad = (solution.zeroPinAngleDeg * Math.PI) / 180;
-    const res = simulateCustomAim(
-      params,
-      zeroRad,
-      solution.dragFactorK,
-      customAim.xCm,
-      customAim.yCm,
-      false
-    );
-    return { impact: res.impact };
-  }, [customAim, params, solution.zeroPinAngleDeg, solution.dragFactorK]);
+    const halfSpan = viewMode === 'face' ? faceRadiusCm * 1.25 : faceRadiusCm * 0.52;
+    const scale = Math.min((w - 76) / (halfSpan * 2), (h - 36) / (halfSpan * 2));
+    const vertHalf = (h - 28) / (2 * scale);
+    return {
+      yTopCm: vertHalf,
+      yBottomCm: -vertHalf,
+      centerX: 192,
+      svgW: w,
+      svgH: h,
+      pxPerCm: scale,
+    };
+  }, [viewMode, groundYCm, solution.aimYCm, faceRadiusCm]);
 
-  const updateCustomAimFromPointer = (clientX: number, clientY: number) => {
+  const toSvgY = (yCm: number) => 14 + (yTopCm - yCm) * pxPerCm;
+
+  const activeAimYCm = customAimYCm ?? solution.aimYCm;
+
+  const customSim = useMemo(() => {
+    if (customAimYCm === null) return null;
+    return simulateGapCustomAim(params, customAimYCm);
+  }, [customAimYCm, params]);
+
+  // If using recommended aim point, arrow lands dead center (0 cm). If custom, lands at customSim.impactYCm.
+  const activeImpactYCm = customSim ? customSim.impactYCm : 0;
+
+  const updateAimFromPointer = (clientY: number) => {
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    const sx = ((clientX - rect.left) / rect.width) * viewSize;
-    const sy = ((clientY - rect.top) / rect.height) * viewSize;
-    const xCm = (sx - center) / pxPerCm;
-    const yCm = (center - sy) / pxPerCm;
-    const limit = viewHalfSpanCm * 1.05;
-    setCustomAim({
-      xCm: Math.max(-limit, Math.min(limit, xCm)),
-      yCm: Math.max(-limit, Math.min(limit, yCm)),
-    });
+    const sy = ((clientY - rect.top) / rect.height) * svgH;
+    const yCm = yTopCm - (sy - 14) / pxPerCm;
+    setCustomAimYCm(Math.max(yBottomCm + 4, Math.min(yTopCm - 4, yCm)));
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
-    updateCustomAimFromPointer(e.clientX, e.clientY);
+    updateAimFromPointer(e.clientY);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!dragging) return;
-    updateCustomAimFromPointer(e.clientX, e.clientY);
+    updateAimFromPointer(e.clientY);
   };
 
   const handlePointerUp = () => {
     setDragging(false);
   };
 
-  const activeAim = customAim ?? {
-    xCm: solution.recommendedAimPoint.xCm,
-    yCm: solution.recommendedAimPoint.yCm,
-  };
-  const activeImpact = customResult ? customResult.impact : solution.centerAimImpact;
-
-  // Clamp off-target marker to viewport edge with an off-face indicator
-  const clampToSvg = (xCm: number, yCm: number) => {
-    const maxCm = viewHalfSpanCm * 0.98;
-    const mag = Math.hypot(xCm, yCm);
-    const outOfView = mag > maxCm;
-    const clampedX = outOfView ? (xCm / mag) * maxCm : xCm;
-    const clampedY = outOfView ? (yCm / mag) * maxCm : yCm;
-    return { x: toSvgX(clampedX), y: toSvgY(clampedY), outOfView };
+  const clampY = (yCm: number) => {
+    const clamped = Math.max(yBottomCm + 6, Math.min(yTopCm - 6, yCm));
+    return { yPx: toSvgY(clamped), outOfView: Math.abs(clamped - yCm) > 1 };
   };
 
-  const aimPos = clampToSvg(activeAim.xCm, activeAim.yCm);
-  const impactPos = clampToSvg(
-    customResult ? customResult.impact.xCm : solution.centerAimImpact.xCm,
-    customResult ? customResult.impact.yCm : solution.centerAimImpact.yCm
-  );
-
+  const aimMarker = clampY(activeAimYCm);
+  const impactMarker = clampY(activeImpactYCm);
   const arrowLanded = simProgress >= 0.98;
 
-  const formatOffsetDir = (xCm: number, yCm: number) => {
-    const h = Math.abs(xCm) < 0.2 ? '水平居中' : `${xCm > 0 ? '右' : '左'} ${Math.abs(xCm).toFixed(1)}cm`;
-    const v = Math.abs(yCm) < 0.2 ? '高低居中' : `${yCm > 0 ? '上' : '下'} ${Math.abs(yCm).toFixed(1)}cm`;
-    return `${h} · ${v}`;
-  };
+  // Ruler ticks every 20cm (or 10cm in gold zoom)
+  const rulerStep = viewMode === 'gold' ? 5 : viewMode === 'face' ? 10 : 20;
+  const rulerTicks: number[] = [];
+  const startTick = Math.ceil(yBottomCm / rulerStep) * rulerStep;
+  for (let y = startTick; y <= yTopCm; y += rulerStep) {
+    rulerTicks.push(y);
+  }
+
+  // Human-readable landmark description of aim point
+  const aimLandmarkText = useMemo(() => {
+    const y = activeAimYCm;
+    const belowFaceEdge = -y - faceRadiusCm;
+    const aboveGround = params.targetCenterHeightCm + y;
+
+    if (Math.abs(y) < 1.5) return '正压黄心（接近归零）';
+    if (y > 0) return `靶心上方 ${(y / 100).toFixed(2)} m`;
+    if (Math.abs(y) <= faceRadiusCm) {
+      const ring = Math.max(1, 11 - Math.ceil(Math.abs(y) / (params.targetFaceCm / 20)));
+      return `靶纸内 · 约下方 ${ring} 环处`;
+    }
+    if (aboveGround < 0) {
+      return `靶心下 ${(-y / 100).toFixed(2)} m · 低于地面 ${Math.abs(aboveGround).toFixed(0)} cm`;
+    }
+    return `靶纸下沿下方 ${belowFaceEdge.toFixed(0)} cm · 离地约 ${aboveGround.toFixed(0)} cm`;
+  }, [activeAimYCm, faceRadiusCm, params.targetCenterHeightCm, params.targetFaceCm]);
+
+  const groundYPx = toSvgY(groundYCm);
+  const buttTopPx = toSvgY(buttHalfCm);
+  const buttBottomPx = toSvgY(-buttHalfCm);
+  const buttWidthPx = buttHalfCm * 2 * pxPerCm;
 
   return (
     <section
@@ -128,209 +155,309 @@ export const TargetReticle: React.FC<TargetReticleProps> = ({
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 truncate">WA 靶面瞄点模拟器</h2>
+          <h2 className="text-sm font-semibold text-slate-900 truncate">
+            靶架全景与箭头瞄点视野
+          </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            {params.targetFaceCm}cm 靶纸 · 点击或拖拽靶面可自由试瞄
+            {params.targetDistanceM}m · {params.targetFaceCm}cm靶纸 · 上下拖拽箭头可自由试瞄
           </p>
         </div>
 
         <div className="inline-flex rounded border border-slate-200 p-0.5 bg-slate-50 text-[11px] shrink-0">
-          <button
-            type="button"
-            onClick={() => setZoomMode('full')}
-            className={`px-2 py-0.5 rounded transition-colors whitespace-nowrap ${
-              zoomMode === 'full' ? 'bg-white text-slate-900 shadow-xs font-medium' : 'text-slate-500'
-            }`}
-          >
-            全靶
-          </button>
-          <button
-            type="button"
-            onClick={() => setZoomMode('gold')}
-            className={`px-2 py-0.5 rounded transition-colors whitespace-nowrap ${
-              zoomMode === 'gold' ? 'bg-white text-slate-900 shadow-xs font-medium' : 'text-slate-500'
-            }`}
-          >
-            黄心特写
-          </button>
+          {(
+            [
+              { id: 'stand', label: '靶架全景' },
+              { id: 'face', label: '全靶' },
+              { id: 'gold', label: '黄心' },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setViewMode(m.id)}
+              className={`px-2 py-0.5 rounded transition-colors whitespace-nowrap ${
+                viewMode === m.id
+                  ? 'bg-white text-slate-900 shadow-xs font-medium'
+                  : 'text-slate-500'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Target Face SVG */}
-      <div className="p-4 flex flex-col items-center justify-center bg-[#FAFBFC]">
+      {/* Extended Vertical Stand SVG */}
+      <div className="px-3 py-3 flex items-center justify-center bg-[#FAFBFC]">
         <svg
           ref={svgRef}
-          viewBox={`0 0 ${viewSize} ${viewSize}`}
-          className="w-full max-w-[330px] aspect-square select-none touch-none cursor-crosshair"
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="w-full max-w-[340px] h-auto select-none touch-none cursor-ns-resize"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         >
-          {/* Target paper backing */}
+          <clipPath id="stand-viewport-clip">
+            <rect x={54} y={10} width={svgW - 64} height={svgH - 20} rx={5} />
+          </clipPath>
+
+          {/* Left vertical precision ruler */}
+          <line x1={50} y1={14} x2={50} y2={svgH - 14} stroke="#CBD5E1" strokeWidth="1" />
+          {rulerTicks.map((yCm) => {
+            const py = toSvgY(yCm);
+            const isZero = yCm === 0;
+            const isMajor = yCm % 40 === 0 || viewMode !== 'stand';
+            return (
+              <g key={`ruler-${yCm}`}>
+                <line
+                  x1={isMajor || isZero ? 43 : 46}
+                  y1={py}
+                  x2={50}
+                  y2={py}
+                  stroke={isZero ? '#0F172A' : '#94A3B8'}
+                  strokeWidth={isZero ? 1.5 : 1}
+                />
+                {(isMajor || isZero) && (
+                  <text
+                    x={40}
+                    y={py + 3}
+                    textAnchor="end"
+                    className={`text-[9.5px] font-mono ${
+                      isZero ? 'fill-slate-900 font-semibold' : 'fill-slate-400'
+                    }`}
+                  >
+                    {isZero
+                      ? '0'
+                      : viewMode === 'stand'
+                      ? `${(yCm / 100).toFixed(1)}m`
+                      : `${yCm > 0 ? '+' : ''}${yCm}`}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Main viewport background */}
           <rect
-            x={8}
-            y={8}
-            width={viewSize - 16}
-            height={viewSize - 16}
-            rx={6}
-            fill="#F1F5F9"
+            x={54}
+            y={10}
+            width={svgW - 64}
+            height={svgH - 20}
+            rx={5}
+            fill="#F8FAFC"
             stroke="#E2E8F0"
             strokeWidth="1"
           />
 
-          <clipPath id="target-clip">
-            <rect x={8} y={8} width={viewSize - 16} height={viewSize - 16} rx={6} />
-          </clipPath>
+          <g clipPath="url(#stand-viewport-clip)">
+            {/* Ground fill & line in Stand View */}
+            {viewMode === 'stand' && (
+              <g>
+                <rect
+                  x={54}
+                  y={groundYPx}
+                  width={svgW - 64}
+                  height={Math.max(0, svgH - groundYPx)}
+                  fill="#ECFDF5"
+                />
+                <line
+                  x1={54}
+                  y1={groundYPx}
+                  x2={svgW - 10}
+                  y2={groundYPx}
+                  stroke="#059669"
+                  strokeWidth="1.25"
+                  strokeDasharray="4 3"
+                />
+                <text
+                  x={svgW - 16}
+                  y={groundYPx - 5}
+                  textAnchor="end"
+                  className="fill-emerald-700 text-[9.5px] font-mono"
+                >
+                  地面基准 (-{(params.targetCenterHeightCm / 100).toFixed(2)}m)
+                </text>
 
-          <g clipPath="url(#target-clip)">
-            {/* 10 WA concentric scoring rings */}
+                {/* Tripod stand wooden legs extending from target butt to ground */}
+                <line
+                  x1={centerX - buttWidthPx * 0.34}
+                  y1={buttBottomPx - 4}
+                  x2={centerX - buttWidthPx * 0.56}
+                  y2={groundYPx}
+                  stroke="#94A3B8"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={centerX + buttWidthPx * 0.34}
+                  y1={buttBottomPx - 4}
+                  x2={centerX + buttWidthPx * 0.56}
+                  y2={groundYPx}
+                  stroke="#94A3B8"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={centerX}
+                  y1={buttBottomPx}
+                  x2={centerX}
+                  y2={groundYPx - 6}
+                  stroke="#CBD5E1"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+
+                {/* Straw / Foam Target Butt */}
+                <rect
+                  x={centerX - buttWidthPx / 2}
+                  y={buttTopPx}
+                  width={buttWidthPx}
+                  height={buttWidthPx}
+                  rx={4}
+                  fill="#E2E8F0"
+                  stroke="#94A3B8"
+                  strokeWidth="1.25"
+                />
+              </g>
+            )}
+
+            {/* Subtle horizontal reference line at bullseye y=0 */}
+            <line
+              x1={54}
+              y1={toSvgY(0)}
+              x2={svgW - 10}
+              y2={toSvgY(0)}
+              stroke="#CBD5E1"
+              strokeWidth="0.9"
+              strokeDasharray="3 3"
+            />
+
+            {/* WA 10-Ring Target Face */}
             {WA_RINGS.map((r) => {
               const radiusPx = ((11 - r.ring) / 10) * faceRadiusCm * pxPerCm;
               return (
                 <circle
                   key={r.ring}
-                  cx={center}
-                  cy={center}
+                  cx={centerX}
+                  cy={toSvgY(0)}
                   r={radiusPx}
                   fill={r.fill}
                   stroke={r.stroke}
-                  strokeWidth={r.ring === 1 ? 1.25 : 0.75}
+                  strokeWidth={r.ring === 1 ? 1.2 : 0.65}
                 />
               );
             })}
-
-            {/* Inner X-ring */}
             <circle
-              cx={center}
-              cy={center}
-              r={(0.05) * faceRadiusCm * pxPerCm}
+              cx={centerX}
+              cy={toSvgY(0)}
+              r={0.05 * faceRadiusCm * pxPerCm}
               fill="none"
               stroke="#A16207"
-              strokeWidth="0.75"
+              strokeWidth="0.7"
             />
 
-            {/* Subtle center crosshair */}
-            <line
-              x1={center - 8}
-              y1={center}
-              x2={center + 8}
-              y2={center}
-              stroke="#713F12"
-              strokeWidth="0.75"
-              opacity={0.7}
-            />
-            <line
-              x1={center}
-              y1={center - 8}
-              x2={center}
-              y2={center + 8}
-              stroke="#713F12"
-              strokeWidth="0.75"
-              opacity={0.7}
-            />
-
-            {/* Vector guide line */}
-            {customAim ? (
-              <line
-                x1={aimPos.x}
-                y1={aimPos.y}
-                x2={impactPos.x}
-                y2={impactPos.y}
-                stroke="#0F172A"
-                strokeWidth="1.25"
-                strokeDasharray="3 3"
-                opacity={0.6}
-              />
-            ) : (
-              <>
+            {/* Gap vertical dimension bracket from Bullseye (0) to Aim Point */}
+            {Math.abs(activeAimYCm) >= 3 && (
+              <g>
                 <line
-                  x1={center}
-                  y1={center}
-                  x2={aimPos.x}
-                  y2={aimPos.y}
-                  stroke="#047857"
-                  strokeWidth="1.5"
-                  strokeDasharray="3 2"
-                />
-                <line
-                  x1={center}
-                  y1={center}
-                  x2={impactPos.x}
-                  y2={impactPos.y}
-                  stroke="#DC2626"
+                  x1={centerX + buttWidthPx * 0.58 + 10}
+                  y1={toSvgY(0)}
+                  x2={centerX + buttWidthPx * 0.58 + 10}
+                  y2={aimMarker.yPx}
+                  stroke="#1D4ED8"
                   strokeWidth="1.25"
-                  strokeDasharray="2 3"
-                  opacity={0.75}
                 />
-              </>
+                <line
+                  x1={centerX + buttWidthPx * 0.58 + 5}
+                  y1={toSvgY(0)}
+                  x2={centerX + buttWidthPx * 0.58 + 15}
+                  y2={toSvgY(0)}
+                  stroke="#1D4ED8"
+                  strokeWidth="1.25"
+                />
+                <line
+                  x1={centerX + buttWidthPx * 0.58 + 5}
+                  y1={aimMarker.yPx}
+                  x2={centerX + buttWidthPx * 0.58 + 15}
+                  y2={aimMarker.yPx}
+                  stroke="#1D4ED8"
+                  strokeWidth="1.25"
+                />
+                <text
+                  x={centerX + buttWidthPx * 0.58 + 18}
+                  y={(toSvgY(0) + aimMarker.yPx) / 2 + 3.5}
+                  className="fill-blue-700 text-[10px] font-mono font-semibold"
+                >
+                  {activeAimYCm < 0 ? '-' : '+'}
+                  {(Math.abs(activeAimYCm) / 100).toFixed(2)}m
+                </text>
+              </g>
             )}
 
-            {/* Impact Marker (Arrow Landing Point) */}
-            <g transform={`translate(${impactPos.x}, ${impactPos.y})`}>
+            {/* Horizontal dashed guide at Aim Point */}
+            <line
+              x1={54}
+              y1={aimMarker.yPx}
+              x2={centerX + buttWidthPx * 0.58 + 10}
+              y2={aimMarker.yPx}
+              stroke="#1D4ED8"
+              strokeWidth="1"
+              strokeDasharray="3 2"
+              opacity={0.75}
+            />
+
+            {/* Impact Marker (where arrow actually hits) */}
+            <g transform={`translate(${centerX}, ${impactMarker.yPx})`}>
               {arrowLanded && (
-                <circle
-                  r={12}
-                  fill="none"
-                  stroke="#DC2626"
-                  strokeWidth="1.5"
-                  opacity={0.45}
-                />
+                <circle r={11} fill="none" stroke="#DC2626" strokeWidth="1.5" opacity={0.45} />
               )}
-              <circle r={6} fill="#DC2626" stroke="#FFFFFF" strokeWidth="2" />
-              <line x1={-3.5} y1={-3.5} x2={3.5} y2={3.5} stroke="#FFFFFF" strokeWidth="1.5" />
-              <line x1={3.5} y1={-3.5} x2={-3.5} y2={3.5} stroke="#FFFFFF" strokeWidth="1.5" />
+              <circle r={5.5} fill="#DC2626" stroke="#FFFFFF" strokeWidth="1.8" />
+              <line x1={-3} y1={-3} x2={3} y2={3} stroke="#FFFFFF" strokeWidth="1.4" />
+              <line x1={3} y1={-3} x2={-3} y2={3} stroke="#FFFFFF" strokeWidth="1.4" />
             </g>
 
-            {/* Aim Point Reticle (Sight Pin) */}
-            <g transform={`translate(${aimPos.x}, ${aimPos.y})`}>
+            {/* Arrow Tip Aim Point Marker (Draggable) */}
+            <g transform={`translate(${centerX}, ${aimMarker.yPx})`}>
+              {/* Sight ring + upward arrow point silhouette */}
               <circle
-                r={10.5}
-                fill="rgba(4, 120, 87, 0.16)"
+                r={9.5}
+                fill="rgba(29, 78, 216, 0.14)"
                 stroke="#FFFFFF"
-                strokeWidth="3.5"
+                strokeWidth="3"
               />
-              <circle
-                r={10.5}
-                fill="none"
-                stroke="#047857"
-                strokeWidth="2"
+              <circle r={9.5} fill="none" stroke="#1D4ED8" strokeWidth="2" />
+              <path
+                d="M0,-6 L4.5,4.5 L0,2 L-4.5,4.5 Z"
+                fill="#1D4ED8"
+                stroke="#FFFFFF"
+                strokeWidth="0.9"
               />
-              <circle r={2.5} fill="#047857" stroke="#FFFFFF" strokeWidth="1" />
             </g>
           </g>
-
-          {/* Scale indicator in bottom corner */}
-          <text
-            x={viewSize - 16}
-            y={viewSize - 16}
-            textAnchor="end"
-            className="fill-slate-500 text-[10px] font-mono"
-          >
-            Ø{params.targetFaceCm}cm · 1环={(params.targetFaceCm / 20).toFixed(1)}cm
-          </text>
         </svg>
       </div>
 
       {/* Bottom Readout Footer */}
       <div className="px-5 py-3.5 border-t border-slate-200 space-y-2.5 text-xs bg-white">
         <div className="flex items-start justify-between gap-2">
-          <div className="space-y-1">
+          <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full border-2 border-emerald-700 inline-block shrink-0" />
+              <span className="w-2.5 h-2.5 rounded-full border-2 border-blue-700 inline-block shrink-0" />
               <span className="font-medium text-slate-800">
-                {customAim ? '当前试瞄点' : '建议压风瞄点（命中 X 环）'}
+                {customAimYCm !== null ? '当前试瞄箭头位置' : '建议箭头压住位置（命中黄心）'}
               </span>
             </div>
-            <p className="font-mono tabular-nums text-slate-600 pl-4.5">
-              {formatOffsetDir(activeAim.xCm, activeAim.yCm)}
-              {aimPos.outOfView && '（已超出当前视口）'}
+            <p className="font-mono tabular-nums text-slate-600 pl-4.5 truncate">
+              {aimLandmarkText}
+              {aimMarker.outOfView && '（超出当前缩放）'}
             </p>
           </div>
-          {customAim ? (
+
+          {customAimYCm !== null ? (
             <button
               type="button"
-              onClick={() => setCustomAim(null)}
+              onClick={() => setCustomAimYCm(null)}
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 rounded transition-colors whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3 h-3" />
@@ -339,7 +466,7 @@ export const TargetReticle: React.FC<TargetReticleProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => setCustomAim({ xCm: 0, yCm: 0 })}
+              onClick={() => setCustomAimYCm(0)}
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded transition-colors whitespace-nowrap shrink-0"
             >
               <Crosshair className="w-3 h-3" />
@@ -352,14 +479,14 @@ export const TargetReticle: React.FC<TargetReticleProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block shrink-0" />
             <span className="text-slate-600 truncate">
-              {customAim ? '该瞄点预测落点' : '若直瞄靶心将落于'}
+              {customAimYCm !== null ? '该瞄点预测箭落点' : '命中靶心预测落点'}
             </span>
           </div>
           <div className="font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-            {activeImpact.scoreLabel}
-            <span className="text-slate-400 font-normal ml-1.5">
-              ({formatOffsetDir(activeImpact.xCm, activeImpact.yCm)})
-            </span>
+            {Math.abs(activeImpactYCm) < 1
+              ? '黄心 X 环 (0.0 cm)'
+              : `${activeImpactYCm > 0 ? '偏高 +' : '偏低 '}${activeImpactYCm.toFixed(1)} cm`}
+            {impactMarker.outOfView && '（脱靶）'}
           </div>
         </div>
       </div>

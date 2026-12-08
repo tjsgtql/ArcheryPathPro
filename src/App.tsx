@@ -1,34 +1,43 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BallisticParams,
-  generateSightTape,
-  solveBallistics,
+  computeTheoreticalBowSpeedMs,
+  GapBallisticParams,
+  generateGapRangeCard,
+  generateWeightComparison,
+  solveGapBallistics,
 } from './lib/ballistics';
 import { DEFAULT_PRESETS, EquipmentPreset } from './lib/presets';
 import { ControlDeck } from './components/ControlDeck';
-import { TrajectoryStage } from './components/TrajectoryStage';
+import { WeightGapComparisonChart } from './components/WeightGapComparisonChart';
 import { TargetReticle } from './components/TargetReticle';
+import { TrajectoryStage } from './components/TrajectoryStage';
 import { SightTapeTable } from './components/SightTapeTable';
 import { AcousticChronographModal } from './components/AcousticChronographModal';
 
-const STORAGE_KEY = 'arrow_trajectory_custom_presets_v1';
+const STORAGE_KEY = 'arrow_trajectory_gap_presets_v2';
 
 function loadCustomPresets(): EquipmentPreset[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((p: EquipmentPreset) => ({
+      ...p,
+      params: {
+        ...DEFAULT_PRESETS[0].params,
+        ...p.params,
+      },
+    }));
   } catch {
     return [];
   }
 }
 
 export default function App() {
-  const [params, setParams] = useState<BallisticParams>(DEFAULT_PRESETS[0].params);
+  const [params, setParams] = useState<GapBallisticParams>(DEFAULT_PRESETS[0].params);
   const [activePresetId, setActivePresetId] = useState<string>(DEFAULT_PRESETS[0].id);
   const [customPresets, setCustomPresets] = useState<EquipmentPreset[]>(() => loadCustomPresets());
-  const [syncZeroToTarget, setSyncZeroToTarget] = useState<boolean>(true);
   const [chronographOpen, setChronographOpen] = useState<boolean>(false);
 
   // Playback animation state for arrow flight replay
@@ -38,8 +47,15 @@ export default function App() {
   const rafRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number | null>(null);
 
-  const solution = useMemo(() => solveBallistics(params), [params]);
-  const sightTapeRows = useMemo(() => generateSightTape(params), [params]);
+  const solution = useMemo(() => solveGapBallistics(params), [params]);
+  const weightSeries = useMemo(
+    () => generateWeightComparison(params, [100, 200, 300, 400, 500]),
+    [params]
+  );
+  const rangeCardRows = useMemo(
+    () => generateGapRangeCard(params, solution),
+    [params, solution]
+  );
 
   useEffect(() => {
     if (!isPlaying) {
@@ -76,14 +92,26 @@ export default function App() {
     };
   }, [isPlaying, playbackSpeed, solution.flightTimeS]);
 
-  const handleUpdateParams = (patch: Partial<BallisticParams>) => {
+  const handleUpdateParams = (patch: Partial<GapBallisticParams>) => {
     setParams((prev) => ({ ...prev, ...patch }));
+  };
+
+  /** Calibrate speed from manual slider or acoustic chronograph via efficiency multiplier */
+  const handleCalibrateSpeed = (newSpeedMs: number) => {
+    setParams((prev) => {
+      const theory = Math.max(10, computeTheoreticalBowSpeedMs(prev));
+      const factor = Math.max(0.65, Math.min(1.45, newSpeedMs / theory));
+      return {
+        ...prev,
+        manualSpeedMs: newSpeedMs,
+        speedCalibrationFactor: Number(factor.toFixed(4)),
+      };
+    });
   };
 
   const handleSelectPreset = (preset: EquipmentPreset) => {
     setParams(preset.params);
     setActivePresetId(preset.id);
-    setSyncZeroToTarget(preset.params.targetDistanceM === preset.params.zeroDistanceM);
     setSimProgress(1);
     setIsPlaying(false);
   };
@@ -93,7 +121,7 @@ export default function App() {
       id: `custom-${Date.now()}`,
       name,
       category: '自定义配置',
-      summary: `${params.initialSpeedMs.toFixed(1)} m/s · ${params.arrowMassGrains} gr · ${params.shaftDiameterMm.toFixed(1)} mm`,
+      summary: `${params.pointWeightGrains}gr箭头 · ${Math.round(solution.effectiveSpeedFps)}fps · 眼尾距${params.eyeToNockCm}cm`,
       params: { ...params },
     };
     const updated = [...customPresets, newPreset];
@@ -119,13 +147,6 @@ export default function App() {
     }
   };
 
-  const handleToggleSyncZero = (sync: boolean) => {
-    setSyncZeroToTarget(sync);
-    if (sync) {
-      setParams((prev) => ({ ...prev, zeroDistanceM: prev.targetDistanceM }));
-    }
-  };
-
   const handleTriggerLaunch = () => {
     setSimProgress(0);
     setIsPlaying(true);
@@ -140,36 +161,19 @@ export default function App() {
     }
   };
 
-  const handleSelectDistanceFromTable = (distanceM: number) => {
-    setParams((prev) =>
-      syncZeroToTarget
-        ? { ...prev, targetDistanceM: distanceM, zeroDistanceM: distanceM }
-        : { ...prev, targetDistanceM: distanceM }
-    );
-  };
+  const aimDirLabel =
+    Math.abs(solution.aimYCm) < 1
+      ? '实瞄黄心'
+      : solution.aimYCm < 0
+      ? `靶心下 ${(Math.abs(solution.aimYCm) / 100).toFixed(2)}`
+      : `靶心上 ${(Math.abs(solution.aimYCm) / 100).toFixed(2)}`;
 
-  const ringWidthCm = params.targetFaceCm / 20;
-  const aimH = solution.recommendedAimPoint.xCm;
-  const aimV = solution.recommendedAimPoint.yCm;
-  const aimHRings = Math.abs(aimH) / ringWidthCm;
-  const aimVRings = Math.abs(aimV) / ringWidthCm;
-
-  const hLabel =
-    Math.abs(aimH) < 0.2
-      ? '无需左右偏移'
-      : `${aimH > 0 ? '向右瞄' : '向左瞄'} ${Math.abs(aimH).toFixed(1)}`;
-  const vLabel =
-    Math.abs(aimV) < 0.2
-      ? '无需高低补偿'
-      : `${aimV > 0 ? '向上抬' : '向下压'} ${Math.abs(aimV).toFixed(1)}`;
-
-  const sightH = solution.sightAdjustment.horizontalMm;
-  const sightV = solution.sightAdjustment.verticalMm;
+  const gapDiff18vs30Cm = Math.abs(solution.gapAt30mCm - solution.gapAt18mCm);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-slate-900">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#F6F7F9] text-slate-900">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-slate-200">
+      <header className="sticky top-0 lg:static shrink-0 z-30 bg-white/95 backdrop-blur-xs border-b border-slate-200">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
           <a
             href="#top"
@@ -180,22 +184,22 @@ export default function App() {
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
             <a
-              href="#trajectory-view"
+              href="#weight-comparison"
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
-              弹道视图
+              配重差距对比
             </a>
             <a
               href="#aim-reticle"
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
-              靶面瞄点
+              靶架瞄点
             </a>
             <a
-              href="#sight-tape"
+              href="#trajectory-view"
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
-              全距刻度表
+              弹道剖面
             </a>
             <button
               type="button"
@@ -218,109 +222,113 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Split Ballistic Console */}
-      <main id="top" className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
-        <div className="grid grid-cols-1 lg:grid-cols-[356px_minmax(0,1fr)] gap-5 items-start">
-          {/* Left Parameter Deck */}
-          <ControlDeck
-            params={params}
-            solution={solution}
-            activePresetId={activePresetId}
-            customPresets={customPresets}
-            syncZeroToTarget={syncZeroToTarget}
-            onUpdateParams={handleUpdateParams}
-            onSelectPreset={handleSelectPreset}
-            onSaveCustomPreset={handleSaveCustomPreset}
-            onDeleteCustomPreset={handleDeleteCustomPreset}
-            onToggleSyncZero={handleToggleSyncZero}
-            onResetWind={() => handleUpdateParams({ windSpeedMs: 0 })}
-            onOpenChronograph={() => setChronographOpen(true)}
-          />
+      {/* Main Split Ballistic Console with Independent Left/Right Scroll on Desktop */}
+      <main
+        id="top"
+        className="flex-1 lg:min-h-0 lg:overflow-hidden max-w-[1440px] w-full mx-auto px-4 sm:px-6"
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-[364px_minmax(0,1fr)] gap-5 lg:h-full">
+          {/* Left Independent Scroll Column */}
+          <div className="py-5 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 pane-scroll">
+            <ControlDeck
+              params={params}
+              solution={solution}
+              activePresetId={activePresetId}
+              customPresets={customPresets}
+              onUpdateParams={handleUpdateParams}
+              onCalibrateSpeed={handleCalibrateSpeed}
+              onSelectPreset={handleSelectPreset}
+              onSaveCustomPreset={handleSaveCustomPreset}
+              onDeleteCustomPreset={handleDeleteCustomPreset}
+              onOpenChronograph={() => setChronographOpen(true)}
+            />
+          </div>
 
-          {/* Right Optical Stage & Telemetry Column */}
-          <div className="space-y-5 min-w-0">
-            {/* 4-Column Precision Metric Ribbon (Hairline separated, zero pills) */}
+          {/* Right Independent Scroll Optical Analysis Stage */}
+          <div className="pb-5 lg:py-5 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 pane-scroll space-y-5 min-w-0">
+            {/* 4-Column Tabular KPI Strip */}
             <section
-              aria-label="实时瞄点与弹道核心读数"
+              aria-label="差距瞄准核心计算结果"
               className="bg-white border border-slate-200 rounded-lg grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
             >
-              {/* KPI 1: Horizontal Aim Compensation */}
+              {/* KPI 1: Current Distance Gap */}
               <div className="p-4 space-y-1">
-                <div className="text-xs text-slate-500">建议水平压风瞄点</div>
+                <div className="text-xs text-slate-500">
+                  {params.targetDistanceM}m 箭头压住位置（差距）
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-xl font-semibold font-mono tabular-nums text-blue-700">
+                    {aimDirLabel}
+                  </span>
+                  {Math.abs(solution.aimYCm) >= 1 && (
+                    <span className="text-xs font-mono text-slate-500">m</span>
+                  )}
+                </div>
+                <div className="text-xs font-mono tabular-nums text-slate-500">
+                  {solution.aimHeightAboveGroundCm >= 0
+                    ? `瞄点距地面约 ${solution.aimHeightAboveGroundCm.toFixed(0)} cm`
+                    : `低于地面 ${Math.abs(solution.aimHeightAboveGroundCm).toFixed(0)} cm`}
+                </div>
+              </div>
+
+              {/* KPI 2: Point-On Distance (归零距离) */}
+              <div className="p-4 space-y-1">
+                <div className="text-xs text-slate-500">实瞄归零距离（Point-On）</div>
                 <div className="flex items-baseline gap-1.5">
                   <span className="text-xl font-semibold font-mono tabular-nums text-slate-900">
-                    {hLabel}
+                    {solution.pointOnDistanceM !== null
+                      ? solution.pointOnDistanceM.toFixed(1)
+                      : '> 120'}
                   </span>
-                  {Math.abs(aimH) >= 0.2 && (
-                    <span className="text-xs font-mono text-slate-500">cm</span>
-                  )}
+                  <span className="text-xs font-mono text-slate-500">m</span>
                 </div>
                 <div className="text-xs font-mono tabular-nums text-emerald-700">
-                  约 {aimHRings.toFixed(1)} 环 · 直瞄落点 {solution.centerAimImpact.scoreLabel}
+                  最大差距峰顶 下 {(solution.maxGapBelowCm / 100).toFixed(2)}m @ {solution.maxGapDistanceM}m
                 </div>
               </div>
 
-              {/* KPI 2: Vertical Aim Compensation */}
+              {/* KPI 3: 18m vs 30m Gap Snapshot */}
               <div className="p-4 space-y-1">
-                <div className="text-xs text-slate-500">建议高低补偿瞄点</div>
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-xl font-semibold font-mono tabular-nums text-slate-900">
-                    {vLabel}
-                  </span>
-                  {Math.abs(aimV) >= 0.2 && (
-                    <span className="text-xs font-mono text-slate-500">cm</span>
-                  )}
-                </div>
-                <div className="text-xs font-mono tabular-nums text-slate-500">
-                  约 {aimVRings.toFixed(1)} 环 · 顺逆风影响{' '}
-                  {solution.windVerticalShiftCm >= 0 ? '+' : ''}
-                  {solution.windVerticalShiftCm.toFixed(1)} cm
-                </div>
-              </div>
-
-              {/* KPI 3: Sight Pin Micrometer Adjustment */}
-              <div className="p-4 space-y-1">
-                <div className="text-xs text-slate-500">瞄具追箭微调参考</div>
+                <div className="text-xs text-slate-500">18m 与 30m 差距速览</div>
                 <div className="text-sm font-mono tabular-nums font-semibold text-slate-900 pt-1">
-                  左右 {Math.abs(sightH) < 0.05 ? '0.0' : `${sightH > 0 ? '右移' : '左移'} ${Math.abs(sightH).toFixed(1)}`} mm
+                  18m {solution.gapAt18mCm < 0 ? '下' : '上'} {(Math.abs(solution.gapAt18mCm) / 100).toFixed(2)}m
+                  <span className="text-slate-300 mx-1.5">·</span>
+                  30m {solution.gapAt30mCm < 0 ? '下' : '上'} {(Math.abs(solution.gapAt30mCm) / 100).toFixed(2)}m
                 </div>
                 <div className="text-xs font-mono tabular-nums text-slate-500">
-                  高低 {Math.abs(sightV) < 0.05 ? '0.0' : `${sightV > 0 ? '上移' : '下移'} ${Math.abs(sightV).toFixed(1)}`} mm · 约{' '}
-                  {Math.abs(solution.sightAdjustment.horizontalClicks)}/{Math.abs(solution.sightAdjustment.verticalClicks)} 格
+                  两距落差 {gapDiff18vs30Cm.toFixed(0)} cm · 眼尾距 {params.eyeToNockCm.toFixed(1)} cm
                 </div>
               </div>
 
-              {/* KPI 4: Flight Time, Velocity & Energy */}
+              {/* KPI 4: Speed & FOC */}
               <div className="p-4 space-y-1">
-                <div className="text-xs text-slate-500">飞行时间与末端存速</div>
+                <div className="text-xs text-slate-500">
+                  {params.pointWeightGrains}gr 配重初速与 FOC
+                </div>
                 <div className="flex items-baseline gap-1.5">
                   <span className="text-xl font-semibold font-mono tabular-nums text-slate-900">
-                    {solution.flightTimeS.toFixed(2)}
+                    {Math.round(solution.effectiveSpeedFps)}
                   </span>
-                  <span className="text-xs font-mono text-slate-500">s</span>
+                  <span className="text-xs font-mono text-slate-500">fps</span>
                   <span className="text-slate-300 mx-1">/</span>
                   <span className="text-base font-semibold font-mono tabular-nums text-slate-800">
-                    {solution.terminalSpeedMs.toFixed(1)}
+                    {solution.foc.focPct.toFixed(1)}%
                   </span>
-                  <span className="text-xs font-mono text-slate-500">m/s</span>
+                  <span className="text-xs font-mono text-slate-500">FOC</span>
                 </div>
                 <div className="text-xs font-mono tabular-nums text-slate-500">
-                  末端动能 {solution.kineticEnergyJ.toFixed(1)} J · 冲量 {solution.momentumNs.toFixed(2)} N·s
+                  {solution.effectiveSpeedMs.toFixed(1)} m/s · 总重 {solution.foc.totalMassGrains} gr ·{' '}
+                  {solution.foc.statusLabel}
                 </div>
               </div>
             </section>
 
-            {/* Primary Optical Stage: Trajectory Profile + WA Target Face Reticle */}
+            {/* Primary Dual Stage: Multi-Weight Gap Curves + Extended Target Stand View */}
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(310px,1fr)] gap-5 items-stretch">
-              <TrajectoryStage
+              <WeightGapComparisonChart
                 params={params}
-                solution={solution}
-                simProgress={simProgress}
-                isPlaying={isPlaying}
-                playbackSpeed={playbackSpeed}
-                onTogglePlay={handleTogglePlay}
-                onReplay={handleTriggerLaunch}
-                onChangePlaybackSpeed={setPlaybackSpeed}
+                series={weightSeries}
+                onSelectPointWeight={(pw) => handleUpdateParams({ pointWeightGrains: pw })}
               />
 
               <TargetReticle
@@ -330,12 +338,31 @@ export default function App() {
               />
             </div>
 
-            {/* Bottom Multi-Distance Sight Tape & Wind Drift Table */}
+            {/* Side-View Gap Geometry & Trajectory Profile */}
+            <TrajectoryStage
+              params={params}
+              solution={solution}
+              simProgress={simProgress}
+              isPlaying={isPlaying}
+              playbackSpeed={playbackSpeed}
+              onTogglePlay={handleTogglePlay}
+              onReplay={handleTriggerLaunch}
+              onChangePlaybackSpeed={setPlaybackSpeed}
+            />
+
+            {/* Full-Distance Gap Range Card */}
             <SightTapeTable
               params={params}
-              rows={sightTapeRows}
-              onSelectDistance={handleSelectDistanceFromTable}
+              solution={solution}
+              rows={rangeCardRows}
+              onSelectDistance={(d) => handleUpdateParams({ targetDistanceM: d })}
             />
+
+            {/* Quiet Footer inside right scroll stage */}
+            <footer className="border-t border-slate-200 pt-4 pb-2 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+              <span>箭道 ArrowTrajectory · 差距瞄准法（Gap Shooting）箭道与箭头配重估算系统</span>
+              <span>模拟基于静风四阶龙格-库塔（RK4）空气动力学与弓能量守恒模型，实射请结合靠位一致性复核</span>
+            </footer>
           </div>
         </div>
       </main>
@@ -345,16 +372,8 @@ export default function App() {
         isOpen={chronographOpen}
         params={params}
         onClose={() => setChronographOpen(false)}
-        onApplySpeed={(initialSpeedMs) => handleUpdateParams({ initialSpeedMs })}
+        onApplySpeed={handleCalibrateSpeed}
       />
-
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 bg-white mt-8">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <span>箭道 ArrowTrajectory · 四阶龙格-库塔（RK4）三维空气动力学箭道估算</span>
-          <span>模拟数据仅供靶场瞄点估算与风偏训练参考，实射请结合弓箭调校与现场阵风修正</span>
-        </div>
-      </footer>
     </div>
   );
 }
