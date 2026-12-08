@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Crosshair,
+  Maximize2,
   Mic,
   Play,
   Plus,
@@ -65,7 +67,10 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
   const [t1Sec, setT1Sec] = useState(0);
   const [t2Sec, setT2Sec] = useState(0);
   const [activeMarker, setActiveMarker] = useState<'t1' | 't2'>('t1');
-  const [zoomed, setZoomed] = useState(false);
+  const [viewRange, setViewRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 1,
+  });
   const [draggingMarker, setDraggingMarker] = useState<'t1' | 't2' | null>(null);
   const [playheadSec, setPlayheadSec] = useState<number | null>(null);
 
@@ -80,7 +85,27 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
   const playSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const playRafRef = useRef<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const overviewRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Multi-touch pinch-zoom / pan / marker drag gesture state
+  const activePointersRef = useRef<Map<number, number>>(new Map());
+  const gestureModeRef = useRef<'t1' | 't2' | 'pan-or-tap' | 'pinch' | null>(null);
+  const panStartRef = useRef<{
+    clientX: number;
+    startS: number;
+    endS: number;
+    moved: boolean;
+  } | null>(null);
+  const pinchStartRef = useRef<{
+    dist: number;
+    midX: number;
+    startS: number;
+    endS: number;
+  } | null>(null);
+  const overviewDragRef = useRef<{ pointerId: number; span: number } | null>(null);
+  const viewRangeRef = useRef<{ start: number; end: number }>({ start: 0, end: 1 });
+  viewRangeRef.current = viewRange;
 
   useEffect(() => {
     if (isOpen) {
@@ -141,13 +166,35 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     };
   }, [testDistanceM, micDistanceM, params.temperatureC]);
 
+  const clampViewRange = (start: number, end: number, durationS: number) => {
+    const minSpan = Math.min(0.08, Math.max(0.02, durationS));
+    const span = Math.max(minSpan, Math.min(durationS, end - start));
+    let s = start;
+    if (s < 0) s = 0;
+    if (s + span > durationS) s = Math.max(0, durationS - span);
+    return { start: s, end: Math.min(durationS, s + span) };
+  };
+
+  const computeSelectionFocusRange = (t1: number, t2: number, durationS: number) => {
+    const low = Math.min(t1, t2);
+    const high = Math.max(t1, t2);
+    const span = Math.max(0.35, high - low);
+    const pad = Math.max(0.25, span * 0.65);
+    return clampViewRange(low - pad, high + pad, durationS);
+  };
+
   const loadDecodedBuffer = (samples: Float32Array, sampleRate: number, sourceLabel: string) => {
     const durationS = samples.length / sampleRate;
     const peaks = detectShotPeaks(samples, sampleRate, minExpectedDeltaS, maxExpectedDeltaS);
     setAudioData({ samples, sampleRate, durationS, sourceLabel });
     setT1Sec(peaks.t1Sec);
     setT2Sec(peaks.t2Sec);
-    setZoomed(durationS > 2.2);
+    // Start with a comfortable frozen viewport (never auto-shifts while dragging markers)
+    if (durationS > 3.5 && peaks.foundPair) {
+      setViewRange(computeSelectionFocusRange(peaks.t1Sec, peaks.t2Sec, durationS));
+    } else {
+      setViewRange({ start: 0, end: durationS });
+    }
     setErrorMsg(null);
   };
 
@@ -396,17 +443,14 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
     [params, testDistanceM, micDistanceM, measuredDeltaS]
   );
 
-  const { viewStartS, viewEndS } = useMemo(() => {
-    if (!audioData) return { viewStartS: 0, viewEndS: 1 };
-    if (!zoomed) return { viewStartS: 0, viewEndS: audioData.durationS };
-    const low = Math.min(t1Sec, t2Sec);
-    const high = Math.max(t1Sec, t2Sec);
-    const span = Math.max(0.25, high - low);
-    const pad = span * 0.45;
-    const s = Math.max(0, low - pad);
-    const e = Math.min(audioData.durationS, high + pad);
-    return { viewStartS: s, viewEndS: Math.max(s + 0.1, e) };
-  }, [audioData, zoomed, t1Sec, t2Sec]);
+  const viewStartS = audioData ? Math.max(0, Math.min(audioData.durationS, viewRange.start)) : 0;
+  const viewEndS = audioData
+    ? Math.max(viewStartS + 0.02, Math.min(audioData.durationS, viewRange.end))
+    : 1;
+  const isZoomedIn = audioData ? viewEndS - viewStartS < audioData.durationS - 0.02 : false;
+  const zoomFactor = audioData
+    ? audioData.durationS / Math.max(0.02, viewEndS - viewStartS)
+    : 1;
 
   const waveformBars = useMemo(() => {
     if (!audioData) return [];
@@ -438,41 +482,236 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
   const svgH = 164;
   const padX = 20;
   const plotW = svgW - padX * 2;
-  const viewSpan = Math.max(0.05, viewEndS - viewStartS);
+  const viewSpan = Math.max(0.02, viewEndS - viewStartS);
 
   const timeToX = (t: number) => padX + ((t - viewStartS) / viewSpan) * plotW;
-  const clientXToTime = (clientX: number) => {
+
+  const clientXToSvgX = (clientX: number) => {
     const svg = svgRef.current;
-    if (!svg || !audioData) return 0;
+    if (!svg) return padX;
     const rect = svg.getBoundingClientRect();
-    const xSvg = ((clientX - rect.left) / rect.width) * svgW;
+    if (rect.width <= 0) return padX;
+    return ((clientX - rect.left) / rect.width) * svgW;
+  };
+
+  const clientXToTime = (clientX: number, range = viewRangeRef.current) => {
+    if (!audioData) return 0;
+    const xSvg = clientXToSvgX(clientX);
     const ratio = (xSvg - padX) / plotW;
-    const t = viewStartS + ratio * viewSpan;
+    const span = Math.max(0.02, range.end - range.start);
+    const t = range.start + ratio * span;
     return Math.max(0, Math.min(audioData.durationS, t));
   };
 
+  const applyZoomAroundTime = (scale: number, centerTimeS: number) => {
+    if (!audioData) return;
+    const cur = viewRangeRef.current;
+    const curSpan = Math.max(0.02, cur.end - cur.start);
+    const minSpan = Math.min(0.08, Math.max(0.02, audioData.durationS));
+    const nextSpan = Math.max(minSpan, Math.min(audioData.durationS, curSpan * scale));
+    const ratio = Math.max(0, Math.min(1, (centerTimeS - cur.start) / curSpan));
+    const nextStart = centerTimeS - ratio * nextSpan;
+    setViewRange(clampViewRange(nextStart, nextStart + nextSpan, audioData.durationS));
+  };
+
+  // Desktop mouse wheel zoom centered on pointer position (non-passive so modal doesn't scroll)
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || !audioData) return;
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const xSvg = ((e.clientX - rect.left) / rect.width) * svgW;
+      const ratio = Math.max(0, Math.min(1, (xSvg - padX) / plotW));
+      const cur = viewRangeRef.current;
+      const anchorT = cur.start + ratio * Math.max(0.02, cur.end - cur.start);
+      const zoomScale = e.deltaY > 0 ? 1.22 : 1 / 1.22;
+      applyZoomAroundTime(zoomScale, anchorT);
+    };
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      svg.removeEventListener('wheel', handleWheel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioData]);
+
   const handleWavePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!audioData) return;
-    const clickedT = clientXToTime(e.clientX);
-    const dist1 = Math.abs(clickedT - t1Sec);
-    const dist2 = Math.abs(clickedT - t2Sec);
-    const target: 't1' | 't2' = dist1 <= dist2 ? 't1' : 't2';
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setActiveMarker(target);
-    setDraggingMarker(target);
-    if (target === 't1') setT1Sec(clickedT);
-    else setT2Sec(clickedT);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
+    activePointersRef.current.set(e.pointerId, e.clientX);
+
+    // Two-finger pinch-to-zoom & pan
+    if (activePointersRef.current.size >= 2) {
+      const xs = Array.from(activePointersRef.current.values());
+      const cur = viewRangeRef.current;
+      pinchStartRef.current = {
+        dist: Math.max(18, Math.abs(xs[1] - xs[0])),
+        midX: (xs[0] + xs[1]) * 0.5,
+        startS: cur.start,
+        endS: cur.end,
+      };
+      gestureModeRef.current = 'pinch';
+      panStartRef.current = null;
+      setDraggingMarker(null);
+      return;
+    }
+
+    // Single pointer: check if directly grabbing T1 or T2 marker handle
+    const xSvg = clientXToSvgX(e.clientX);
+    const t1Visible = t1Sec >= viewStartS && t1Sec <= viewEndS;
+    const t2Visible = t2Sec >= viewStartS && t2Sec <= viewEndS;
+    const d1 = t1Visible ? Math.abs(xSvg - timeToX(t1Sec)) : Infinity;
+    const d2 = t2Visible ? Math.abs(xSvg - timeToX(t2Sec)) : Infinity;
+    const hitRadiusSvg = 34;
+
+    if (Math.min(d1, d2) <= hitRadiusSvg) {
+      const target: 't1' | 't2' = d1 <= d2 ? 't1' : 't2';
+      gestureModeRef.current = target;
+      panStartRef.current = null;
+      setActiveMarker(target);
+      setDraggingMarker(target);
+      const t = clientXToTime(e.clientX);
+      if (target === 't1') setT1Sec(t);
+      else setT2Sec(t);
+      return;
+    }
+
+    // Otherwise pan if dragged, or snap activeMarker if cleanly tapped
+    const cur = viewRangeRef.current;
+    gestureModeRef.current = 'pan-or-tap';
+    panStartRef.current = {
+      clientX: e.clientX,
+      startS: cur.start,
+      endS: cur.end,
+      moved: false,
+    };
   };
 
   const handleWavePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingMarker || !audioData) return;
-    const t = clientXToTime(e.clientX);
-    if (draggingMarker === 't1') setT1Sec(t);
-    else setT2Sec(t);
+    if (!audioData || !activePointersRef.current.has(e.pointerId)) return;
+    activePointersRef.current.set(e.pointerId, e.clientX);
+
+    if (gestureModeRef.current === 'pinch' && activePointersRef.current.size >= 2 && pinchStartRef.current) {
+      const xs = Array.from(activePointersRef.current.values());
+      const curDist = Math.max(18, Math.abs(xs[1] - xs[0]));
+      const curMidX = (xs[0] + xs[1]) * 0.5;
+      const start = pinchStartRef.current;
+      const startSpan = Math.max(0.02, start.endS - start.startS);
+      const minSpan = Math.min(0.08, Math.max(0.02, audioData.durationS));
+      const scale = start.dist / curDist;
+      const nextSpan = Math.max(minSpan, Math.min(audioData.durationS, startSpan * scale));
+
+      const startMidRatio = Math.max(0, Math.min(1, (clientXToSvgX(start.midX) - padX) / plotW));
+      const curMidRatio = Math.max(0, Math.min(1, (clientXToSvgX(curMidX) - padX) / plotW));
+      const anchorT = start.startS + startMidRatio * startSpan;
+      const nextStart = anchorT - curMidRatio * nextSpan;
+      setViewRange(clampViewRange(nextStart, nextStart + nextSpan, audioData.durationS));
+      return;
+    }
+
+    if (gestureModeRef.current === 't1' || gestureModeRef.current === 't2') {
+      const t = clientXToTime(e.clientX);
+      if (gestureModeRef.current === 't1') setT1Sec(t);
+      else setT2Sec(t);
+      return;
+    }
+
+    if (gestureModeRef.current === 'pan-or-tap' && panStartRef.current) {
+      const dxPx = e.clientX - panStartRef.current.clientX;
+      if (Math.abs(dxPx) > 6) {
+        panStartRef.current.moved = true;
+        const svg = svgRef.current;
+        if (!svg) return;
+        const rect = svg.getBoundingClientRect();
+        const plotClientW = Math.max(40, (plotW / svgW) * rect.width);
+        const startSpan = panStartRef.current.endS - panStartRef.current.startS;
+        if (startSpan < audioData.durationS - 0.005) {
+          const dt = -(dxPx / plotClientW) * startSpan;
+          const nextStart = panStartRef.current.startS + dt;
+          setViewRange(clampViewRange(nextStart, nextStart + startSpan, audioData.durationS));
+        }
+      }
+    }
   };
 
-  const handleWavePointerUp = () => {
-    setDraggingMarker(null);
+  const handleWavePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+
+    if (
+      e.type === 'pointerup' &&
+      gestureModeRef.current === 'pan-or-tap' &&
+      panStartRef.current &&
+      !panStartRef.current.moved &&
+      audioData
+    ) {
+      const clickedT = clientXToTime(e.clientX);
+      if (activeMarker === 't1') setT1Sec(clickedT);
+      else setT2Sec(clickedT);
+    }
+
+    if (activePointersRef.current.size === 0) {
+      gestureModeRef.current = null;
+      panStartRef.current = null;
+      pinchStartRef.current = null;
+      setDraggingMarker(null);
+    } else {
+      // One finger lifted after pinch: pause gesture cleanly until next touch
+      gestureModeRef.current = null;
+      pinchStartRef.current = null;
+      setDraggingMarker(null);
+    }
+  };
+
+  const updateOverviewFromClientX = (clientX: number, span: number) => {
+    const el = overviewRef.current;
+    if (!el || !audioData) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const centerT = ratio * audioData.durationS;
+    setViewRange(clampViewRange(centerT - span * 0.5, centerT + span * 0.5, audioData.durationS));
+  };
+
+  const handleOverviewPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!audioData) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+    const span = viewRangeRef.current.end - viewRangeRef.current.start;
+    overviewDragRef.current = { pointerId: e.pointerId, span };
+    updateOverviewFromClientX(e.clientX, span);
+  };
+
+  const handleOverviewPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!overviewDragRef.current || overviewDragRef.current.pointerId !== e.pointerId) return;
+    updateOverviewFromClientX(e.clientX, overviewDragRef.current.span);
+  };
+
+  const handleOverviewPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (overviewDragRef.current?.pointerId === e.pointerId) {
+      overviewDragRef.current = null;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
   };
 
   const nudgeMarker = (deltaMs: number) => {
@@ -685,7 +924,7 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
               </div>
 
               {audioData && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handlePlaySegment}
@@ -694,18 +933,51 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                     <Play className="w-3 h-3" />
                     听选段确认
                   </button>
+                  <div className="inline-flex items-center rounded border border-slate-200 bg-white overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => applyZoomAroundTime(1 / 1.6, (viewStartS + viewEndS) * 0.5)}
+                      aria-label="放大波形"
+                      title="放大波形（支持双指捏合/滚轮）"
+                      className="p-1.5 text-slate-700 hover:bg-slate-100 transition-colors"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="px-1.5 text-[11px] font-mono tabular-nums text-slate-500 border-x border-slate-200">
+                      {zoomFactor.toFixed(1)}×
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => applyZoomAroundTime(1.6, (viewStartS + viewEndS) * 0.5)}
+                      aria-label="缩小波形"
+                      title="缩小波形"
+                      disabled={!isZoomedIn}
+                      className="p-1.5 text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-35"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setZoomed((z) => !z)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded transition-colors whitespace-nowrap"
+                    onClick={() =>
+                      setViewRange(computeSelectionFocusRange(t1Sec, t2Sec, audioData.durationS))
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded transition-colors whitespace-nowrap"
+                    title="将视野居中并聚焦到 T1–T2 区间"
                   >
-                    {zoomed ? (
-                      <ZoomOut className="w-3.5 h-3.5" />
-                    ) : (
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    )}
-                    {zoomed ? '全景波形' : '局部放大'}
+                    <Crosshair className="w-3.5 h-3.5" />
+                    聚焦选区
                   </button>
+                  {isZoomedIn && (
+                    <button
+                      type="button"
+                      onClick={() => setViewRange({ start: 0, end: audioData.durationS })}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded transition-colors whitespace-nowrap"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      全景
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -733,11 +1005,11 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                 </div>
               </div>
             ) : audioData ? (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span>{audioData.sourceLabel}</span>
                   <span className="font-mono tabular-nums">
-                    点击或拖拽蓝色 T1（撒放）与红色 T2（命中）准线校准起止点
+                    拖拽 T1/T2 准线校准 · 双指捏合/滚轮缩放 · 空白处拖动平移
                   </span>
                 </div>
 
@@ -745,7 +1017,9 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                   <svg
                     ref={svgRef}
                     viewBox={`0 0 ${svgW} ${svgH}`}
-                    className="w-full h-auto select-none touch-none cursor-crosshair"
+                    className={`w-full h-auto select-none touch-none ${
+                      draggingMarker ? 'cursor-ew-resize' : isZoomedIn ? 'cursor-grab' : 'cursor-crosshair'
+                    }`}
                     onPointerDown={handleWavePointerDown}
                     onPointerMove={handleWavePointerMove}
                     onPointerUp={handleWavePointerUp}
@@ -873,6 +1147,51 @@ export const AcousticChronographModal: React.FC<AcousticChronographModalProps> =
                       );
                     })}
                   </svg>
+
+                  {/* Mini Full-Clip Overview Navigator when Zoomed In */}
+                  {isZoomedIn && (
+                    <div className="border-t border-slate-200 bg-white px-2 py-1.5">
+                      <svg
+                        ref={overviewRef}
+                        viewBox={`0 0 ${svgW} 24`}
+                        className="w-full h-5 select-none touch-none cursor-ew-resize"
+                        onPointerDown={handleOverviewPointerDown}
+                        onPointerMove={handleOverviewPointerMove}
+                        onPointerUp={handleOverviewPointerUp}
+                        onPointerCancel={handleOverviewPointerUp}
+                      >
+                        <rect x={0} y={4} width={svgW} height={16} rx={3} fill="#F1F5F9" />
+                        {/* T1 & T2 markers on full timeline */}
+                        <line
+                          x1={(t1Sec / audioData.durationS) * svgW}
+                          y1={4}
+                          x2={(t1Sec / audioData.durationS) * svgW}
+                          y2={20}
+                          stroke="#1D4ED8"
+                          strokeWidth="2"
+                        />
+                        <line
+                          x1={(t2Sec / audioData.durationS) * svgW}
+                          y1={4}
+                          x2={(t2Sec / audioData.durationS) * svgW}
+                          y2={20}
+                          stroke="#DC2626"
+                          strokeWidth="2"
+                        />
+                        {/* Current Viewport Window */}
+                        <rect
+                          x={(viewStartS / audioData.durationS) * svgW}
+                          y={2}
+                          width={Math.max(14, ((viewEndS - viewStartS) / audioData.durationS) * svgW)}
+                          height={20}
+                          rx={3}
+                          fill="rgba(15, 23, 42, 0.14)"
+                          stroke="#334155"
+                          strokeWidth="1.2"
+                        />
+                      </svg>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
