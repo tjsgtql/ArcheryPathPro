@@ -744,6 +744,55 @@ export function solveGapBallistics(params: GapBallisticParams): GapBallisticSolu
   };
 }
 
+export interface FullPointOnTrajectoryResult {
+  endDistanceM: number;
+  isExactPointOn: boolean;
+  launchPitchDeg: number;
+  points: TrajectoryPoint[];
+  flightTimeS: number;
+  terminalSpeedMs: number;
+  maxApexAboveLosM: number;
+  totalGravityDropCm: number;
+}
+
+/** Simulate complete Point-On trajectory (aiming arrow tip at bullseye) from 0m to Point-On distance */
+export function simulateFullPointOnTrajectory(
+  params: GapBallisticParams,
+  solution: GapBallisticSolution
+): FullPointOnTrajectoryResult {
+  const v0 = solution.effectiveSpeedMs;
+  const dragK = solution.dragFactorK;
+  const eyeToNockM = params.eyeToNockCm / 100;
+  const arrowLengthM = params.arrowLengthCm / 100;
+  const slopeRad = (params.slopeDeg * Math.PI) / 180;
+
+  const isExactPointOn = solution.pointOnDistanceM !== null;
+  const endDistanceM = solution.pointOnDistanceM ?? 100;
+  const ratio = Math.min(0.95, Math.max(0.001, eyeToNockM / arrowLengthM));
+  const poPitchRad = slopeRad + Math.asin(ratio);
+
+  const sim = simulateCalmFlight(
+    v0,
+    dragK,
+    eyeToNockM,
+    endDistanceM,
+    slopeRad,
+    poPitchRad,
+    true
+  );
+
+  return {
+    endDistanceM,
+    isExactPointOn,
+    launchPitchDeg: (poPitchRad * 180) / Math.PI,
+    points: sim.points,
+    flightTimeS: sim.flightTimeS,
+    terminalSpeedMs: sim.terminalSpeedMs,
+    maxApexAboveLosM: sim.maxApexAboveLosM,
+    totalGravityDropCm: sim.totalGravityDropCm,
+  };
+}
+
 /** Simulate real-time impact height (cm) when user drags arrow tip to custom aimYCm on target stand */
 export function simulateGapCustomAim(
   params: GapBallisticParams,
