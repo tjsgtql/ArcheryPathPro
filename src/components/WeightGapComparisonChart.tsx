@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { GapBallisticParams, WeightComparisonSeries } from '../lib/ballistics';
 
 interface WeightGapComparisonChartProps {
@@ -34,6 +34,7 @@ export const WeightGapComparisonChart: React.FC<WeightGapComparisonChartProps> =
   onSelectPointWeight,
 }) => {
   const [hoverDistM, setHoverDistM] = useState<number | null>(null);
+  const draggingPointerIdRef = useRef<number | null>(null);
 
   const svgW = 740;
   const svgH = 292;
@@ -81,15 +82,58 @@ export const WeightGapComparisonChart: React.FC<WeightGapComparisonChartProps> =
   const getSeriesColor = (s: WeightComparisonSeries, idx: number) =>
     s.isCurrent ? '#1D4ED8' : SERIES_COLORS[idx % SERIES_COLORS.length];
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xSvg = ((e.clientX - rect.left) / rect.width) * svgW;
-    if (xSvg < padLeft || xSvg > svgW - padRight) {
+  const updateDistFromClientX = (
+    svgEl: SVGSVGElement,
+    clientX: number,
+    clampOutside: boolean
+  ) => {
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const xSvg = ((clientX - rect.left) / rect.width) * svgW;
+    if (!clampOutside && (xSvg < padLeft || xSvg > svgW - padRight)) {
       setHoverDistM(null);
       return;
     }
-    const dist = minD + ((xSvg - padLeft) / plotW) * (maxD - minD);
+    const clampedX = Math.max(padLeft, Math.min(svgW - padRight, xSvg));
+    const dist = minD + ((clampedX - padLeft) / plotW) * (maxD - minD);
     setHoverDistM(Math.max(minD, Math.min(maxD, Math.round(dist))));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    draggingPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors on unsupported environments
+    }
+    updateDistFromClientX(e.currentTarget, e.clientX, true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (draggingPointerIdRef.current === e.pointerId) {
+      updateDistFromClientX(e.currentTarget, e.clientX, true);
+    } else if (e.pointerType === 'mouse') {
+      updateDistFromClientX(e.currentTarget, e.clientX, false);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (draggingPointerIdRef.current === e.pointerId) {
+      draggingPointerIdRef.current = null;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors
+      }
+    }
+  };
+
+  const handlePointerLeave = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === 'mouse' && draggingPointerIdRef.current === null) {
+      setHoverDistM(null);
+    }
   };
 
   const formatGapShort = (aimYCm: number) => {
@@ -99,6 +143,10 @@ export const WeightGapComparisonChart: React.FC<WeightGapComparisonChartProps> =
   };
 
   const activeHoverD = hoverDistM ?? params.targetDistanceM;
+  const currentSeries = series.find((s) => s.isCurrent);
+  const currentProbeGapCm = currentSeries
+    ? interpolateAimY(currentSeries.curve, activeHoverD)
+    : null;
 
   return (
     <section
@@ -112,11 +160,16 @@ export const WeightGapComparisonChart: React.FC<WeightGapComparisonChartProps> =
             多箭头配重差距曲线与归零距离（Point-On）对比
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            纵轴为箭头瞄点相对靶心高度（0m 为实瞄归零线）· 悬停任意距离查看各配重差距，点击下方行可一键切换配重
+            纵轴为箭头瞄点相对靶心高度（0m 为实瞄归零线）· 左右滑动或悬停查看各配重差距，点击下方行切换配重
           </p>
         </div>
-        <div className="text-xs font-mono tabular-nums text-slate-600">
-          探针距离：{activeHoverD} m
+        <div className="text-xs font-mono tabular-nums text-slate-700">
+          探针 {activeHoverD} m
+          {currentProbeGapCm !== null && currentSeries && (
+            <span className="text-blue-700 font-semibold ml-2">
+              {currentSeries.pointWeightGrains}gr：{formatGapShort(currentProbeGapCm)}
+            </span>
+          )}
         </div>
       </div>
 
@@ -124,9 +177,12 @@ export const WeightGapComparisonChart: React.FC<WeightGapComparisonChartProps> =
       <div className="px-3 pt-3 pb-2 bg-[#FAFBFC]">
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
-          className="w-full h-auto select-none cursor-crosshair"
+          className="w-full h-auto select-none touch-none cursor-crosshair"
+          onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerLeave={() => setHoverDistM(null)}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onPointerLeave={handlePointerLeave}
         >
           <clipPath id="gap-curve-clip">
             <rect x={padLeft} y={padTop} width={plotW} height={plotH} />

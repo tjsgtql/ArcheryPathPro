@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Play, Pause, RotateCcw } from 'lucide-react';
 import {
   GapBallisticParams,
@@ -89,6 +89,7 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
   const [viewMode, setViewMode] = useState<ProfileViewMode>('schematic');
   const [hoverDist, setHoverDist] = useState<number | null>(null);
   const [showBullseyeAimArc, setShowBullseyeAimArc] = useState(true);
+  const draggingPointerIdRef = useRef<number | null>(null);
 
   const fullPointOn = useMemo(
     () => simulateFullPointOnTrajectory(params, solution),
@@ -334,25 +335,61 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
       ? interpolatePointAtDist(fullPointOn.points, params.targetDistanceM)
       : null;
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
+  const updateProbeFromClientX = (
+    svgEl: SVGSVGElement,
+    clientX: number,
+    clampOutside: boolean
+  ) => {
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const scaleX = svgWidth / rect.width;
-    const svgX = (e.clientX - rect.left) * scaleX;
-    if (isSchematic) {
-      if (svgX < tipX || svgX > targetX) {
-        setHoverDist(null);
-        return;
+    const svgX = (clientX - rect.left) * scaleX;
+    const minX = isSchematic ? tipX : padLeft;
+    const maxX = targetX;
+    if (!clampOutside && (svgX < minX || svgX > maxX)) {
+      setHoverDist(null);
+      return;
+    }
+    const clampedX = Math.max(minX, Math.min(maxX, svgX));
+    const span = Math.max(1, maxX - minX);
+    const dist = ((clampedX - minX) / span) * maxD;
+    setHoverDist(Math.max(0, Math.min(maxD, dist)));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    draggingPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors on unsupported environments
+    }
+    updateProbeFromClientX(e.currentTarget, e.clientX, true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (draggingPointerIdRef.current === e.pointerId) {
+      updateProbeFromClientX(e.currentTarget, e.clientX, true);
+    } else if (e.pointerType === 'mouse') {
+      updateProbeFromClientX(e.currentTarget, e.clientX, false);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (draggingPointerIdRef.current === e.pointerId) {
+      draggingPointerIdRef.current = null;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors
       }
-      const dist = ((svgX - tipX) / flightSpanPx) * maxD;
-      setHoverDist(Math.max(0, Math.min(maxD, dist)));
-    } else {
-      if (svgX < padLeft || svgX > targetX) {
-        setHoverDist(null);
-        return;
-      }
-      const span = Math.max(1, targetX - padLeft);
-      const dist = ((svgX - padLeft) / span) * maxD;
-      setHoverDist(Math.max(0, Math.min(maxD, dist)));
+    }
+  };
+
+  const handlePointerLeave = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === 'mouse' && draggingPointerIdRef.current === null) {
+      setHoverDist(null);
     }
   };
 
@@ -546,9 +583,12 @@ export const TrajectoryStage: React.FC<TrajectoryStageProps> = ({
       <div className="px-3 py-3">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          className="w-full h-auto select-none cursor-crosshair"
+          className="w-full h-auto select-none touch-none cursor-crosshair"
+          onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerLeave={() => setHoverDist(null)}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onPointerLeave={handlePointerLeave}
         >
           <defs>
             <clipPath id="traj-plot-clip">
